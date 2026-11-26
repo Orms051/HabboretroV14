@@ -3,6 +3,7 @@ package org.alexdev.kepler.game.club;
 import org.alexdev.kepler.dao.mysql.ClubGiftDao;
 import org.alexdev.kepler.dao.mysql.CurrencyDao;
 import org.alexdev.kepler.dao.mysql.PlayerDao;
+import org.alexdev.kepler.dao.mysql.SettingsDao;
 import org.alexdev.kepler.game.item.Item;
 import org.alexdev.kepler.game.item.ItemManager;
 import org.alexdev.kepler.game.player.Player;
@@ -234,25 +235,31 @@ public class ClubSubscription {
      * @param player the player to check against
      */
     public static void refreshBadge(Player player) {
+        // Codes de badge HC configurables (repli HC1/HC2). La logique d'abonnement reste INCHANGEE.
+        String hc = SettingsDao.getSetting("badge.hc");
+        if (hc == null || hc.isBlank()) hc = "HC1";
+        String hcGold = SettingsDao.getSetting("badge.hc_gold");
+        if (hcGold == null || hcGold.isBlank()) hcGold = "HC2";
+
         if (!player.getDetails().hasClubSubscription()) {
             // If the database still thinks we have Habbo club even after it expired, reset it back to 0.
             if (player.getDetails().getClubExpiration() > 0) {
                 //player.getDetails().setFirstClubSubscription(0);
                 player.getDetails().setClubExpiration(0);
-                player.getDetails().getBadges().remove("HC1"); // If their HC ran out, remove badge.
-                player.getDetails().getBadges().remove("HC2"); // No gold badge when not subscribed.
+                player.getDetails().getBadges().remove(hc); // If their HC ran out, remove badge.
+                player.getDetails().getBadges().remove(hcGold); // No gold badge when not subscribed.
 
                 player.refreshFuserights();
                 PlayerDao.saveSubscription(player.getDetails());
             }
         } else {
-            if (!player.getDetails().getBadges().contains("HC1")) {
-                player.getDetails().getBadges().add("HC1");
+            if (!player.getDetails().getBadges().contains(hc)) {
+                player.getDetails().getBadges().add(hc);
             }
 
             if (player.getDetails().hasGoldClubSubscription()) {
-                if (!player.getDetails().getBadges().contains("HC2")) {
-                    player.getDetails().getBadges().add("HC2");
+                if (!player.getDetails().getBadges().contains(hcGold)) {
+                    player.getDetails().getBadges().add(hcGold);
                 }
             }
         }

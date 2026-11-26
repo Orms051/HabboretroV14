@@ -646,8 +646,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 db()->prepare('INSERT INTO users_badges (user_id,badge) VALUES (?,?)')->execute([$uid, $code]);
                 $msg = '📛 Badge ' . $code . ' attribué à ' . $name . '.'; break;
             case 'badge_remove':
-                db()->prepare('DELETE FROM users_badges WHERE user_id=? AND badge=?')->execute([(int)$_POST['uid'], strtoupper((string)$_POST['badge'])]);
+                $uid = (int)($_POST['uid'] ?? 0); $code = strtoupper((string)($_POST['badge'] ?? ''));
+                if ($code !== '' && $code === badge_status_code('vip') && is_vip($uid)) {
+                    // Badge lié au statut VIP actif : conservé (manuel reste manuel, auto reste auto), jamais supprimé ni converti.
+                    vip_badge_resync($uid);
+                    $ok = false; $msg = '🔒 Ce badge correspond au statut VIP actif du joueur : il est conservé. Pour le retirer, révoque d\'abord le statut VIP.';
+                    break;
+                }
+                db()->prepare('DELETE FROM users_badges WHERE user_id=? AND badge=?')->execute([$uid, $code]);
                 $msg = '✅ Badge retiré.'; break;
+            case 'badge_status_set':
+                if (my_rank() < 7) { $ok = false; $msg = '🔒 Réservé au rang 7.'; break; }
+                $bsKey = (string)($_POST['key'] ?? '');
+                $bsMap = ['hc' => 'badge.hc', 'hc_gold' => 'badge.hc_gold', 'vip' => 'badge.vip'];
+                if (!isset($bsMap[$bsKey])) { $ok = false; $msg = '❌ Statut inconnu.'; break; }
+                $bsCode = strtoupper(trim((string)($_POST['code'] ?? '')));
+                if ($bsCode === '' || strlen($bsCode) > 3 || !in_array($bsCode, badge_codes(), true)) { $ok = false; $msg = '❌ Code de badge invalide (absent de la galerie).'; break; }
+                $bsAll = ['hc' => badge_status_code('hc'), 'hc_gold' => badge_status_code('hc_gold'), 'vip' => badge_status_code('vip')];
+                $bsAll[$bsKey] = $bsCode;
+                if (count(array_unique($bsAll)) !== 3) { $ok = false; $msg = '❌ Les 3 codes (HC / HC Gold / VIP) doivent être distincts.'; break; }
+                if ($bsKey === 'vip') {
+                    $bsOld = badge_status_code('vip'); $pdo = db();
+                    try {
+                        $pdo->beginTransaction();
+                        $pdo->prepare('INSERT INTO settings (setting,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)')->execute(['badge.vip', $bsCode]);
+                        if ($bsOld !== $bsCode) {
+                            $pdo->prepare('DELETE FROM users_badges WHERE badge=? AND source=?')->execute([$bsOld, 'vip']);
+                            $pdo->prepare('INSERT INTO users_badges (user_id,badge,source) SELECT user_id,?,? FROM users_vip ON DUPLICATE KEY UPDATE source=source')->execute([$bsCode, 'vip']);
+                            $pdo->prepare('UPDATE users u SET u.badge=? WHERE u.badge=? AND u.id IN (SELECT user_id FROM users_vip) AND NOT EXISTS (SELECT 1 FROM users_badges ub WHERE ub.user_id=u.id AND ub.badge=?)')->execute([$bsCode, $bsOld, $bsOld]);
+                        }
+                        $pdo->commit();
+                    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); $ok = false; $msg = '❌ Échec VIP (transaction annulée — migration appliquée ?) : ' . h($e->getMessage()); break; }
+                } else {
+                    db()->prepare('INSERT INTO settings (setting,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)')->execute([$bsMap[$bsKey], $bsCode]);
+                }
+                admin_log('badge_status_set', $bsKey . ' = ' . $bsCode);
+                $msg = '🎖️ Badge « ' . strtoupper($bsKey) . ' » configuré sur ' . $bsCode . ($bsKey === 'vip' ? ' (déjà appliqué en base).' : ' (effet au prochain relog en jeu).'); break;
             case 'rank_badge_add':
                 $code = strtoupper(trim($_POST['badge'] ?? '')); $rk = max(1, min(7, (int)$_POST['rank']));
                 if (!in_array($code, badge_codes(), true)) { $ok = false; $msg = '❌ Code de badge invalide.'; break; }
@@ -696,21 +730,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 admin_log('staff_rank', 'uid=' . $uid . ' → rang ' . $rk);
                 $msg = '✅ Grade mis à jour (le joueur doit se reconnecter pour l\'appliquer en jeu).'; break;
             case 'vip_set':
-                // Statut VIP (invité prestige) : badge VIP + HC offert + entrée salles pleines, aucun pouvoir.
+                // Statut VIP : HC offert + entrée salles pleines + badge VIP (code configurable, source='vip'), aucun pouvoir.
+                // Attribution/révocation ATOMIQUES : users_vip + users_badges dans une seule transaction (rollback si échec).
                 $uid = (int)($_POST['id'] ?? 0); $enable = (int)($_POST['enable'] ?? 0) === 1;
                 if ($uid <= 0) { $ok = false; $msg = 'Joueur invalide.'; break; }
                 ensure_users_vip();
-                if ($enable) {
-                    db()->prepare('INSERT IGNORE INTO users_vip (user_id) VALUES (?)')->execute([$uid]);
-                    db()->prepare('DELETE FROM users_badges WHERE user_id=? AND badge=?')->execute([$uid, 'VIP']);
-                    db()->prepare('INSERT INTO users_badges (user_id, badge) VALUES (?, ?)')->execute([$uid, 'VIP']);
-                    $msg = '⭐ Statut VIP accordé (badge VIP + HC offert + entrée dans les salles pleines). Le joueur doit se reconnecter pour l\'appliquer en jeu.';
-                } else {
-                    db()->prepare('DELETE FROM users_vip WHERE user_id=?')->execute([$uid]);
-                    db()->prepare('DELETE FROM users_badges WHERE user_id=? AND badge=?')->execute([$uid, 'VIP']);
-                    $msg = '✖️ Statut VIP retiré (le joueur doit se reconnecter).';
+                $vipCode = badge_status_code('vip');
+                $pdo = db();
+                try {
+                    $pdo->beginTransaction();
+                    if ($enable) {
+                        $pdo->prepare('INSERT IGNORE INTO users_vip (user_id) VALUES (?)')->execute([$uid]);
+                        // Badge VIP auto (source='vip') : ne convertit jamais un badge manuel existant, pas de doublon.
+                        $pdo->prepare('INSERT INTO users_badges (user_id,badge,source) VALUES (?,?,?) ON DUPLICATE KEY UPDATE source=source')->execute([$uid, $vipCode, 'vip']);
+                    } else {
+                        $pdo->prepare('DELETE FROM users_vip WHERE user_id=?')->execute([$uid]);
+                        // Ne retire QUE le badge auto (source='vip') : un badge manuel du même code est conservé.
+                        $pdo->prepare('DELETE FROM users_badges WHERE user_id=? AND badge=? AND source=?')->execute([$uid, $vipCode, 'vip']);
+                    }
+                    $pdo->commit();
+                } catch (Throwable $e) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
+                    $ok = false; $msg = '❌ Échec VIP (transaction annulée, aucun changement) : ' . h($e->getMessage()); break;
                 }
-                admin_log('vip_set', 'uid=' . $uid . ($enable ? ' → VIP accordé' : ' → VIP retiré')); break;
+                $msg = $enable
+                    ? '⭐ Statut VIP accordé (badge ' . $vipCode . ' + HC offert + entrée dans les salles pleines). Le joueur doit se reconnecter pour l\'appliquer en jeu.'
+                    : '✖️ Statut VIP retiré (badge auto retiré ; un éventuel badge manuel est conservé). Le joueur doit se reconnecter.';
+                admin_log('vip_set', 'uid=' . $uid . ($enable ? ' → VIP accordé (' . $vipCode . ')' : ' → VIP retiré')); break;
             case 'bot_update':
                 $nl2pipe = fn($s) => implode('|', array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', (string)$s)), fn($x) => $x !== ''));
                 db()->prepare('UPDATE rooms_bots SET name=?, mission=?, speech=?, response=?, unrecognised_response=? WHERE id=?')
@@ -4033,7 +4079,7 @@ function action_tab(string $a): string {
         'user_password' => 'users', 'user_create' => 'users', 'user_credits' => 'users', 'user_hc' => 'users',
         'user_delete' => 'users', 'clear_hand' => 'users', 'note_add' => 'users', 'note_del' => 'users',
         // Badges / rangs
-        'badge_add' => 'badges', 'badge_remove' => 'badges', 'badge_all' => 'badges',
+        'badge_add' => 'badges', 'badge_remove' => 'badges', 'badge_all' => 'badges', 'badge_status_set' => 'badges',
         'rank_badge_add' => 'ranks', 'rank_badge_remove' => 'ranks',
         'staff_perms_save' => 'staff', 'staff_rank' => 'staff', 'vip_set' => 'users',
         // Bots / jeux / événements
@@ -5890,6 +5936,19 @@ function page_badges(): void {
     echo '<form method="post" class="js row rbadd" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="rank_badge_add">
         <label>Rang<select name="rank">' . rank_options(6) . '</select></label>
         <label>Code<input name="badge" maxlength="3" required style="width:90px;text-transform:uppercase"></label><button>Ajouter</button></form>';
+    if (my_rank() >= 7) {
+        echo '<form method="post" class="js row rbadd" data-reload>' . csrf_field()
+           . '<input type="hidden" name="action" value="badge_status_set">'
+           . '<label>Statut<select name="key" onchange="bsFill(this)">'
+           .   '<option value="hc" data-code="' . h(badge_status_code('hc')) . '">HC classique</option>'
+           .   '<option value="hc_gold" data-code="' . h(badge_status_code('hc_gold')) . '">HC Gold</option>'
+           .   '<option value="vip" data-code="' . h(badge_status_code('vip')) . '">VIP</option>'
+           . '</select></label>'
+           . '<label>Badge<input id="bs_code" name="code" maxlength="3" value="' . h(badge_status_code('hc')) . '" list="dl_badges" autocomplete="off" required style="width:90px;text-transform:uppercase" oninput="bsPrev2()"></label>'
+           . '<img id="bs_prev" class="badge" src="/c_images/badges/' . h(badge_status_code('hc')) . '.gif" alt="" onerror="this.style.opacity=.25">'
+           . '<button type="button" class="mini ghost" onclick="bsGallery()" title="Choisir dans la galerie">🖼️</button>'
+           . '<button>Définir</button></form>';
+    }
     echo '<div class="rbrow">';
     foreach (RANKS as $n => $lbl) {
         echo '<div class="rbcell">' . rank_badge($n) . '<div class="rbbadges">';
@@ -5897,9 +5956,15 @@ function page_badges(): void {
         else foreach ($rb[$n] as $bc) echo '<span class="bchip">' . badge_img($bc) . '<form method="post" class="js" data-reload style="display:inline"><input type="hidden" name="action" value="rank_badge_remove"><input type="hidden" name="rank" value="' . $n . '"><input type="hidden" name="badge" value="' . h($bc) . '">' . csrf_field() . '<button class="mini ghost" title="Retirer">✕</button></form></span>';
         echo '</div></div>';
     }
-    // Tuiles spéciales en LECTURE SEULE : badges auto gérés en dur par l'ému (non éditables ici).
-    echo '<div class="rbcell rbcell-auto" title="Badges Habbo Club donnés automatiquement par l\'ému (codés en dur). HC1 = HC, HC2 = HC doré."><span class="rk" style="background:#e0a52b">HC</span><div class="rbbadges">' . badge_img('HC1') . badge_img('HC2') . '</div><span class="rbauto">auto · ému</span></div>';
-    echo '<div class="rbcell rbcell-auto" title="Le statut VIP ne donne aucun badge dédié dans cet ému (il sert aux droits et vêtements)."><span class="rk" style="background:#7a3df0">VIP</span><div class="rbbadges"><span class="rbnone">—</span></div><span class="rbauto">aucun badge</span></div>';
+    // Tuiles STATUT (HC classique / HC Gold / VIP) en LECTURE SEULE : edition via le formulaire « Statut » ci-dessus.
+    foreach (['hc' => ['HC classique', '#e0a52b'], 'hc_gold' => ['HC Gold', '#c9951a'], 'vip' => ['VIP', '#7a3df0']] as $bsk => $bsd) {
+        $bscode = badge_status_code($bsk);
+        echo '<div class="rbcell rbcell-cfg" title="Statut ' . h($bsd[0]) . ' -> badge ' . h($bscode) . ' (modifiable via le formulaire Statut)"><span class="rk" style="background:' . $bsd[1] . '">' . h($bsd[0]) . '</span>'
+           . '<div class="rbbadges"><span class="bchip">' . badge_img($bscode) . '</span></div>'
+           . '<span class="rbauto">' . h($bscode) . '</span></div>';
+    }
+    // Liste filtrable commune aux 3 champs HC/HC Gold/VIP (même principe que dl_pseudos).
+    echo '<datalist id="dl_badges">'; foreach (badge_codes() as $bc) echo '<option value="' . h($bc) . '">'; echo '</datalist>';
     echo '</div></div></div>';
 
     echo '<div class="panel"><div class="ph"><h3>👤 Badges d\'un joueur</h3><form method="get" class="srch"><input type="hidden" name="p" value="badges"><input name="u" list="dl_pseudos" autocomplete="off" value="' . h($u) . '" placeholder="Nom du joueur..."><button class="mini">Voir</button></form></div>';
@@ -8831,6 +8896,26 @@ function uquick($id, string $action, string $field, int $val, string $label): st
 }
 function badge_codes(): array { static $c = null; if ($c === null) { $c = []; foreach (glob(BADGE_DIR . '/*.gif') ?: [] as $f) { $b = basename($f, '.gif'); if (strlen($b) >= 1 && strlen($b) <= 3) $c[] = $b; } sort($c); } return $c; }
 function badge_img(string $code): string { return '<img class="badge" src="/c_images/badges/' . h($code) . '.gif" alt="' . h($code) . '" loading="lazy" onerror="this.style.opacity=.2">'; }
+/* ---- Codes de badge des statuts (HC classique / HC Gold / VIP), configurables via settings ---- */
+function badge_status_code(string $key): string {
+    static $cache = [];
+    $map = ['hc' => 'badge.hc', 'hc_gold' => 'badge.hc_gold', 'vip' => 'badge.vip'];
+    $def = ['hc' => 'HC1', 'hc_gold' => 'HC2', 'vip' => 'VIP'];
+    if (!isset($map[$key])) return '';
+    if (array_key_exists($key, $cache)) return $cache[$key];
+    $v = '';
+    try { $st = db()->prepare('SELECT value FROM settings WHERE setting=?'); $st->execute([$map[$key]]); $v = (string)$st->fetchColumn(); } catch (Throwable $e) {}
+    $v = strtoupper(trim($v));
+    if ($v === '' || strlen($v) > 3) $v = $def[$key];
+    return $cache[$key] = $v;
+}
+/* ---- Garantit qu'un VIP actif possède le badge VIP configuré, SANS supprimer ni convertir un badge manuel ---- */
+function vip_badge_resync(int $uid): void {
+    if ($uid <= 0 || !is_vip($uid)) return;
+    $code = badge_status_code('vip');
+    if ($code === '') return;
+    try { db()->prepare('INSERT INTO users_badges (user_id,badge,source) VALUES (?,?,?) ON DUPLICATE KEY UPDATE source=source')->execute([$uid, $code, 'vip']); } catch (Throwable $e) {}
+}
 function badge_preview(array $codes): string {
     if (!$codes) return '<span class="muted sm">—</span>';
     $o = '<span class="bprev">';
@@ -9679,9 +9764,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0
 .rbcard{flex:0 1 190px;border:1px solid var(--line2);border-radius:9px;padding:11px 13px;background:var(--panel2);margin:0 12px 12px 0}
 .rbcard .rbhead{margin-bottom:9px}
 .rbwrap{display:flex;flex-wrap:wrap;align-items:flex-start;margin-top:8px}
-.rbadd{flex:0 0 auto;margin:0 22px 10px 0;padding:0 22px 0 0;border-right:1px solid var(--line2);min-height:94px}
-.rbrow{flex:1 1 300px;display:flex;flex-wrap:wrap}
-.rbcell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;width:130px;min-height:94px;border:1px solid var(--line2);border-radius:11px;padding:11px 8px 10px;margin:0 10px 10px 0;background:var(--panel2);text-align:center}
+.rbadd{flex:0 0 auto;margin:0 16px 10px 0;padding:0 16px 0 0;border-right:1px solid var(--line2);min-height:94px}
+.rbrow{flex:1 1 300px;display:flex;flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+.rbcell{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;width:114px;min-height:94px;border:1px solid var(--line2);border-radius:11px;padding:10px 6px 9px;margin:0 8px 10px 0;background:var(--panel2);text-align:center}
 .rbcell>*+*{margin-top:9px}
 .rbbadges{display:flex;flex-wrap:wrap;justify-content:center;align-items:center}.rbbadges>*{margin:3px}
 .rbcell .rbnone{opacity:.4;font-size:16px;line-height:28px}
@@ -9824,7 +9909,10 @@ function render_footer(): void { ?>
 function toast(msg,ok){var t=document.createElement('div');t.className='toast'+(ok===false?' err':'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(function(){t.style.transition='opacity .4s';t.style.opacity='0';setTimeout(function(){t.remove()},400)},3200);}
 function tgl(id){var e=document.getElementById(id);if(e)e.style.display=e.style.display==='none'?'table-row':'none';}
 function setTheme(v){document.cookie='r14theme='+v+';path=/;max-age=31536000';/* applique tout de suite côté navigateur, puis mémorise pour CE compte */var done=function(){location.reload();};try{var fd=new FormData();fd.append('theme',v);fd.append('csrf',window.__csrf||'');fetch('?settheme=1',{method:'POST',body:fd,headers:{'X-Requested-With':'fetch'}}).then(done).catch(done);}catch(e){done();}}
-function pickBadge(c){var e=document.getElementById('badgecode');if(e){e.value=c;e.scrollIntoView({block:'center'});e.focus();toast('Badge '+c+' sélectionné',true);}}
+function pickBadge(c){if(window.__bsTarget){var i=document.getElementById(window.__bsTarget);if(i){i.value=c;if(typeof window.__bsAfter==='function')window.__bsAfter();toast('Badge '+c+' choisi',true);}window.__bsTarget=null;window.__bsAfter=null;return;}var e=document.getElementById('badgecode');if(e){e.value=c;e.scrollIntoView({block:'center'});e.focus();toast('Badge '+c+' sélectionné',true);}}
+function bsPrev2(){var i=document.getElementById('bs_code'),img=document.getElementById('bs_prev');if(i&&img){img.src='/c_images/badges/'+encodeURIComponent(i.value.trim().toUpperCase())+'.gif';img.style.opacity=1;}}
+function bsFill(sel){var o=sel.options[sel.selectedIndex],i=document.getElementById('bs_code');if(o&&i){i.value=o.getAttribute('data-code')||'';bsPrev2();}}
+function bsGallery(){window.__bsTarget='bs_code';window.__bsAfter=bsPrev2;var g=document.querySelector('.badgegrid');if(g)g.scrollIntoView({block:'center'});toast('Clique un badge dans la galerie',true);}
 /* Menu latéral en accordéon : ouvrir une catégorie referme les autres (au chargement, seule la catégorie de la page courante reste ouverte, rendue côté serveur). */
 function toggleGrp(btn){var g=btn.parentNode;var open=!g.classList.contains('open');var l=document.querySelectorAll('.navgrp');for(var i=0;i<l.length;i++)l[i].classList.remove('open');if(open)g.classList.add('open');}
 /* Menu de compte « Orms ▾ » dans la barre du haut */
