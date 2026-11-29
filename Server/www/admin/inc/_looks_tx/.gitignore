@@ -1,0 +1,5 @@
+# Runtime transactionnel Apparence — contenu volatil, JAMAIS commité.
+*
+!.gitignore
+!.htaccess
+!index.php

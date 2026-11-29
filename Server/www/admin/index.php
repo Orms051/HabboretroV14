@@ -80,18 +80,26 @@ const SETTING_DESC = [
 const FRIENDLY_KEYS = ['credits.scheduler.amount', 'credits.scheduler.interval', 'credits.scheduler.enabled', 'battleball.ticket.charge', 'snowstorm.ticket.charge', 'messenger.max.friends.nonclub', 'messenger.max.friends.club', 'welcome.message.enabled', 'welcome.message.content', 'afk.timer.seconds', 'stack.height.limit', 'tutorial.enabled', 'max.connections.per.ip'];
 
 /* Thèmes (repris de Cadurix). [nom, emoji, mode, bg, bg2(cartes), bg3, sidebar, accent, text, text2, border, border2] */
+/* Charte Habbo 2007-2009. Slots : [nom, emoji, mode, bg, panel, panel2, sidebar, acc, txt, mut, line, line2, topbar1, topbar2] */
 const THEMES = [
-    'ardoise'     => ['Ardoise', '🪨', 'light', '#F8F9FB', '#FFFFFF', '#EFF1F5', '#F1F3F7', '#4F46E5', '#1B2230', '#5C6677', '#E4E7EC', '#D3D8E0'],
-    'bleu_medical'=> ['Bleu Médical', '💙', 'light', '#F7FAFE', '#FFFFFF', '#EEF4FC', '#F0F6FF', '#2563EB', '#15233D', '#5A6B86', '#E1E9F5', '#CFDBEE'],
-    'menthe'      => ['Menthe', '🌿', 'light', '#F5FBF8', '#FFFFFF', '#E9F6F0', '#ECFAF4', '#0E9F6E', '#103128', '#4A6B5E', '#D4EDE3', '#BCE3D3'],
-    'sable'       => ['Sable', '🏜️', 'light', '#FDFBF7', '#FFFFFF', '#F6F1E9', '#FBF6EE', '#E0792B', '#2B2018', '#6E5D4E', '#ECE3D5', '#DECFB9'],
-    'nuit_bleue'  => ['Nuit Bleue', '🌌', 'dark', '#0B1220', '#131C2E', '#1B2740', '#0E1626', '#3B82F6', '#E8EEF8', '#8A98B5', '#1F2B44', '#2A3856'],
-    'carbone'     => ['Carbone', '⚫', 'dark', '#0C0E12', '#14171D', '#1C2129', '#0F1216', '#06B6D4', '#E6EAF0', '#8A93A3', '#20242C', '#2C3038'],
-    'ambre'       => ['Ambre Nocturne', '🟠', 'dark', '#13100B', '#1C1812', '#261F17', '#161108', '#F59E0B', '#F5ECDC', '#A8987F', '#2A2318', '#382E1F'],
-    'indigo'      => ['Indigo Profond', '💜', 'dark', '#0C0A1A', '#15122A', '#1E1A3A', '#0F0C20', '#8B5CF6', '#EAE7FB', '#9089B8', '#221E40', '#2E2952'],
+    'bleu'   => ['Bleu Habbo', '💙', 'light', '#DCE6EF', '#FFFFFF', '#E8F1FB', '#E8F1FB', '#003B8E', '#15283C', '#5C7189', '#9FB8D0', '#C7D7E6', '#0A4FB0', '#003B8E'],
+    'bois'   => ['Bois', '🪵', 'light', '#EDE2D1', '#FFFFFF', '#F6ECDC', '#F6ECDC', '#7A4B16', '#2B2018', '#8A6A45', '#C9A878', '#DEC8A6', '#A9701F', '#6E400F'],
+    'menthe' => ['Menthe', '🌿', 'light', '#DBEEE5', '#FFFFFF', '#E6F7EE', '#E6F7EE', '#0E7A4F', '#103128', '#4E7A66', '#8FD0B3', '#B8E3CF', '#19A06C', '#0B5E3B'],
+    'corail' => ['Corail', '🪸', 'light', '#F0DDE1', '#FFFFFF', '#FCE8EC', '#FCE8EC', '#B23048', '#3A1E24', '#8A5A63', '#E0A2AF', '#EDC6CE', '#D9566D', '#9E223A'],
+    'nuit'   => ['Nuit', '🌙', 'dark', '#0B1A30', '#122743', '#163055', '#122743', '#2E6CB5', '#E8F1FB', '#8CA3BF', '#24405F', '#2E4D70', '#0E2B52', '#06142C'],
 ];
-const THEME_DEFAULT = 'ardoise';
-function current_theme_key(): string { $k = $_COOKIE['r14theme'] ?? THEME_DEFAULT; return isset(THEMES[$k]) ? $k : THEME_DEFAULT; }
+const THEME_DEFAULT = 'bleu';
+/* Préférences d'admin (par compte) — table auto-créée, isolée des tables du jeu. */
+function ensure_admin_prefs(): void { db()->exec("CREATE TABLE IF NOT EXISTS admin_prefs (username VARCHAR(64) NOT NULL PRIMARY KEY, theme VARCHAR(24) DEFAULT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); }
+/* Thème enregistré POUR CE COMPTE (null si aucun / base indisponible). */
+function admin_pref_theme(): ?string {
+    $u = $_SESSION['admin']['username'] ?? '';
+    if ($u === '') return null;
+    try { ensure_admin_prefs(); $st = db()->prepare('SELECT theme FROM admin_prefs WHERE username=?'); $st->execute([$u]); $v = $st->fetchColumn(); return ($v !== false && isset(THEMES[(string)$v])) ? (string)$v : null; }
+    catch (\Throwable $e) { return null; }
+}
+/* Thème courant : priorité au choix du compte, repli cookie (par navigateur), puis défaut. */
+function current_theme_key(): string { $a = admin_pref_theme(); if ($a !== null) return $a; $k = $_COOKIE['r14theme'] ?? THEME_DEFAULT; return isset(THEMES[$k]) ? $k : THEME_DEFAULT; }
 function hexrgb(string $hex): string { $h = ltrim($hex, '#'); return hexdec(substr($h, 0, 2)) . ',' . hexdec(substr($h, 2, 2)) . ',' . hexdec(substr($h, 4, 2)); }
 
 /* ---------- Helpers ---------- */
@@ -202,6 +210,20 @@ if (isset($_GET['cfhcount'])) {
     exit;
 }
 
+/* ---------- Thème personnel par compte (POST + CSRF, persiste le choix de l'admin) ---------- */
+if (isset($_GET['settheme'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $u = $_SESSION['admin']['username'] ?? '';
+    $v = (string)($_POST['theme'] ?? '');
+    $ok = false;
+    if ($u !== '' && isset(THEMES[$v]) && !empty($_SESSION['csrf']) && hash_equals((string)$_SESSION['csrf'], (string)($_POST['csrf'] ?? ''))) {
+        try { ensure_admin_prefs(); db()->prepare('INSERT INTO admin_prefs (username,theme) VALUES (?,?) ON DUPLICATE KEY UPDATE theme=VALUES(theme)')->execute([$u, $v]); $ok = true; } catch (\Throwable $e) {}
+    }
+    echo json_encode(['ok' => $ok]);
+    exit;
+}
+
 /* ---------- Indicateur santé/problèmes (AJAX, badge 🩺 auto-rafraîchi) ---------- */
 if (isset($_GET['diagcount'])) {
     header('Content-Type: application/json; charset=utf-8');
@@ -295,6 +317,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'login
 }
 
 /* ---------- Actions ---------- */
+/* ---- Moteur catalogue (étape 1) : disponible pour les actions POST ET le rendu ---- */
+require_once __DIR__ . '/inc/catalogue2_engine.php';
+if (!defined('CAT_ENGINE_ALLOW_LIVE')) define('CAT_ENGINE_ALLOW_LIVE', true);
+/* ---- Moteur Apparence (étape 1, lecture seule) : inventaire vêtements/couleurs ---- */
+require_once __DIR__ . '/inc/looks_engine.php';
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     $a = $_POST['action'] ?? ''; $back = $_POST['back'] ?? ('?p=' . $p); $ok = true; $msg = '';
@@ -783,6 +811,284 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($adj) { db()->prepare('UPDATE catalogue_pages SET order_id=? WHERE id=?')->execute([(int)$adj['order_id'], $pid]); db()->prepare('UPDATE catalogue_pages SET order_id=? WHERE id=?')->execute([(int)$co, (int)$adj['id']]); }
                 }
                 $msg = '✅ Ordre modifié. Redémarre l\'émulateur pour le voir en jeu.'; break;
+            /* ===== Catalogue (gestion) — brouillon -> publication ===== */
+            case 'cat2_draft_new':
+                cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $msg = '📝 Brouillon ouvert.'; break;
+            case 'cat2_draft_discard':
+                cat_draft_discard(db(), (int)$_POST['draft_id'], (int)($_SESSION['admin']['id'] ?? 0));
+                $msg = '🗑️ Brouillon jeté (aucune modif publiée).'; break;
+            case 'cat2_stage_item': {
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $f = ['new_name' => trim($_POST['name'] ?? ''), 'new_description' => trim($_POST['description'] ?? ''),
+                      'new_price' => (int)$_POST['price'], 'new_is_hidden' => isset($_POST['is_hidden']) ? 1 : 0,
+                      'new_page_id' => trim($_POST['page_id'] ?? '')];
+                if (isset($_POST['order_id']) && $_POST['order_id'] !== '') $f['new_order_id'] = (int)$_POST['order_id'];
+                cat_stage_item(db(), $did, 'live', (int)$_POST['id'], $f);
+                $msg = '🧩 Modification ajoutée au brouillon (non publiée).'; break;
+            }
+            case 'cat2_stage_page': {
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $op = ($_POST['op'] ?? 'update') === 'create' ? 'create' : 'update';
+                $f = ['name' => trim($_POST['name'] ?? ''), 'order_id' => (int)$_POST['order_id'], 'min_role' => (int)($_POST['min_role'] ?? 0),
+                      'is_club_only' => isset($_POST['is_club_only']) ? 1 : 0, 'index_visible' => isset($_POST['index_visible']) ? 1 : 0,
+                      'image_headline' => trim($_POST['image_headline'] ?? ''), 'body' => trim($_POST['body'] ?? '')];
+                cat_stage_page(db(), $did, 'live', $op, $op === 'update' ? (int)$_POST['ref_id'] : null, $op === 'create' ? ('c' . time() . rand(10, 99)) : null, $f);
+                $msg = $op === 'create' ? '🧩 Création de catégorie ajoutée au brouillon.' : '🧩 Modification de catégorie ajoutée au brouillon.'; break;
+            }
+            case 'cat2_unstage_item': {
+                $d = cat_draft_current(db(), (int)($_SESSION['admin']['id'] ?? 0));
+                if ($d) cat_unstage_item(db(), (int)$d['id'], (int)$_POST['id']);
+                $msg = '➖ Modification retirée du brouillon.'; break;
+            }
+            case 'cat2_unstage_page': {
+                $d = cat_draft_current(db(), (int)($_SESSION['admin']['id'] ?? 0));
+                if ($d) cat_unstage_page(db(), (int)$d['id'], (int)$_POST['id']);
+                $msg = '➖ Opération retirée du brouillon.'; break;
+            }
+            case 'cat2_publish': {
+                $rep = cat_publish(db(), (int)$_POST['draft_id'], (int)($_SESSION['admin']['id'] ?? 0), 'live');
+                if (($rep['status'] ?? '') === 'conflict') { $ok = false; $msg = '⛔ Publication refusée : ' . count($rep['conflicts']) . ' conflit(s) — le LIVE a changé depuis la mise en brouillon. Rien appliqué.'; }
+                else { $msg = '🚀 Publié ! ' . (int)$rep['items'] . ' article(s), ' . (int)$rep['pages_created'] . ' catégorie(s) créée(s), ' . (int)$rep['pages_updated'] . ' modifiée(s), ' . (int)($rep['pages_deleted'] ?? 0) . ' supprimée(s). Sauvegarde auto #' . (int)$rep['snapshot'] . '. ➜ Lance « :reload catalogue » en jeu.'; }
+                break;
+            }
+            case 'cat2_snapshot': {
+                $id = cat_snapshot(db(), 'live', 'manual', 'Sauvegarde manuelle', (int)($_SESSION['admin']['id'] ?? 0));
+                $msg = '💾 Sauvegarde #' . $id . ' créée.'; break;
+            }
+            case 'cat2_bulk': {
+                $op = (string)($_POST['bulkop'] ?? '');
+                $scope = ($_POST['scope'] ?? 'checked') === 'filter' ? 'filter' : 'checked';
+                $ids = $scope === 'filter'
+                    ? cat_filter_item_ids(db(), 'live', ['q' => $_POST['q'] ?? '', 'cat' => (int)($_POST['cat'] ?? 0), 'vis' => $_POST['vis'] ?? 'all'])
+                    : array_map('intval', (array)($_POST['sel'] ?? []));
+                if (!$ids) { $ok = false; $msg = '⚠️ Aucun article sélectionné.'; break; }
+                if (in_array($op, ['cat_set', 'cat_add', 'cat_remove'], true)) {
+                    $tp = (int)($_POST['page_id'] ?? 0);
+                    $ex = db()->prepare('SELECT 1 FROM catalogue_pages WHERE id=?'); $ex->execute([$tp]);
+                    if (!$ex->fetchColumn()) { $ok = false; $msg = '⚠️ Catégorie cible invalide.'; break; }
+                }
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $n = cat_stage_items_bulk(db(), $did, 'live', $ids, $op, ['page_id' => (int)($_POST['page_id'] ?? 0), 'value' => $_POST['value'] ?? 0]);
+                $msg = '🧩 ' . $n . ' article(s) ajoutés au brouillon (action groupée « ' . h($op) . ' »).'; break;
+            }
+            case 'cat2_reorder': {
+                $order = array_map('intval', (array)($_POST['order'] ?? []));
+                if (!$order) { $ok = false; $msg = '⚠️ Aucun ordre fourni.'; break; }
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $nn = cat_stage_reorder(db(), $did, 'live', $order);
+                $msg = $nn ? ('🧩 Réordonnancement de ' . $nn . ' catégorie(s) ajouté au brouillon.') : 'ℹ️ Aucun changement d\'ordre détecté.'; break;
+            }
+            case 'cat2_clean_orphans': {
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $nn = cat_stage_clean_orphans(db(), $did, 'live');
+                $msg = $nn ? ('🧹 ' . $nn . ' article(s) orphelin(s) nettoyés (références de catégorie invalides retirées) — ajouté au brouillon.') : 'ℹ️ Aucun orphelin à nettoyer.'; break;
+            }
+            case 'cat2_fix_orphans_move': {
+                $tp = (int)($_POST['page_id'] ?? 0);
+                $ex = db()->prepare('SELECT 1 FROM catalogue_pages WHERE id=?'); $ex->execute([$tp]);
+                if (!$ex->fetchColumn()) { $ok = false; $msg = '⚠️ Catégorie cible invalide.'; break; }
+                $ids = cat_orphan_ids(db(), 'live');
+                if (!$ids) { $ok = false; $msg = 'ℹ️ Aucun orphelin / sans catégorie.'; break; }
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $nn = cat_stage_items_bulk(db(), $did, 'live', $ids, 'cat_set', ['page_id' => $tp]);
+                $msg = '📦 ' . $nn . ' article(s) orphelin(s)/sans catégorie déplacés vers #' . $tp . ' — ajouté au brouillon.'; break;
+            }
+            case 'cat2_cat_vis': {
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                cat_stage_page(db(), $did, 'live', 'update', (int)$_POST['ref_id'], null, ['index_visible' => (int)($_POST['vis'] ?? 0)]);
+                $msg = '🧩 Visibilité de catégorie ajoutée au brouillon.'; break;
+            }
+            case 'cat2_merge_cat': {
+                $from = (int)($_POST['from'] ?? 0); $to = (int)($_POST['to'] ?? 0);
+                if ($from === $to || !$from || !$to) { $ok = false; $msg = '⚠️ Choisis deux catégories différentes.'; break; }
+                $hide = !empty($_POST['hide']);
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $nn = cat_stage_merge_categories(db(), $did, 'live', $from, $to, $hide);
+                $msg = '🔗 Fusion : ' . $nn . ' article(s) versés de #' . $from . ' vers #' . $to . ($hide ? ' + masquage de la source' : '') . ' — ajouté au brouillon.'; break;
+            }
+            case 'cat2_repair_flag': {
+                $iid = (int)($_POST['item_id'] ?? 0);
+                if ($iid <= 0) { $ok = false; $msg = '⚠️ Numéro d\'article invalide.'; break; }
+                $q = db()->prepare('SELECT name,definition_id,is_package FROM catalogue_items WHERE id=?'); $q->execute([$iid]); $it = $q->fetch();
+                if (!$it) { $ok = false; $msg = '⚠️ Article #' . $iid . ' introuvable.'; break; }
+                if ((int)$it['is_package'] === 1 || (int)$it['definition_id'] <= 0) { $ok = false; $msg = '⚠️ Article #' . $iid . ' sans meuble unique (pack ou sans définition) — rien à marquer.'; break; }
+                cat_repair_flag_set(db(), (int)$it['definition_id'], trim((string)($_POST['note'] ?? '')), (int)($_SESSION['admin']['id'] ?? 0) ?: null);
+                $msg = '🔧 « ' . h((string)$it['name']) . ' » marqué à réparer.'; break;
+            }
+            case 'cat2_repair_unflag': {
+                $dfid = (int)($_POST['definition_id'] ?? 0);
+                if ($dfid <= 0) { $ok = false; $msg = '⚠️ Meuble invalide.'; break; }
+                cat_repair_flag_clear(db(), $dfid);
+                $msg = '✅ Marquage « à réparer » retiré.'; break;
+            }
+            case 'cat2_hide_broken': {
+                $ids = cat_broken_item_ids(db(), 'live');
+                if (!$ids) { $ok = false; $msg = 'ℹ️ Aucun mobi à réparer à masquer.'; break; }
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                $nn = cat_stage_items_bulk(db(), $did, 'live', $ids, 'hide', []);
+                $msg = '🙈 ' . $nn . ' mobi(s) à réparer masqués — ajouté au brouillon (publie pour appliquer).'; break;
+            }
+            case 'cat2_delete_cat': {
+                $pid = (int)($_POST['ref_id'] ?? 0);
+                if (!$pid) { $ok = false; $msg = '⚠️ Catégorie invalide.'; break; }
+                $did = cat_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0), 'Brouillon de ' . (string)($_SESSION['admin']['username'] ?? '?'));
+                cat_stage_page_delete(db(), $did, 'live', $pid);
+                $msg = '🗑️ Suppression de la catégorie #' . $pid . ' ajoutée au brouillon (appliquée à la publication).'; break;
+            }
+            case 'cat2_restore': {
+                $mode = ($_POST['mode'] ?? 'non_destructif') === 'complet' ? 'complet' : 'non_destructif';
+                $rep = cat_restore(db(), (int)$_POST['id'], 'live', $mode);
+                $msg = '♻️ Restauration (' . $mode . ') : ' . count($rep['updated']) . ' modifiée(s), ' . count($rep['reinserted']) . ' réinsérée(s), ' . count($rep['deleted']) . ' supprimée(s). Sécurité #' . (int)$rep['safety_snapshot'] . '. ➜ « :reload catalogue ».';
+                if (!empty($rep['conflicts'])) $msg .= ' ⚠️ ' . count($rep['conflicts']) . ' conflit(s) d\'id signalé(s).';
+                break;
+            }
+            /* ===== Apparence (étape 2) — édition des couleurs en BROUILLON ===== */
+            case 'looks_draft_new':
+                looks_draft_open(db(), (int)($_SESSION['admin']['id'] ?? 0));
+                $msg = '📝 Brouillon Apparence ouvert (rien n\'est publié).'; break;
+            case 'looks_draft_discard':
+                looks_draft_discard(db(), (int)($_SESSION['admin']['id'] ?? 0));
+                $msg = '🗑️ Brouillon Apparence jeté (aucune modification appliquée).'; break;
+            case 'looks_color_add':
+            case 'looks_color_replace':
+            case 'looks_color_remove':
+            case 'looks_color_move': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $g = (string)($_POST['gender'] ?? ''); $part = (string)($_POST['part'] ?? ''); $sid = (int)($_POST['set_id'] ?? 0);
+                $err = null; $op = ['gender' => $g, 'part' => $part, 'set_id' => $sid];
+                if ($a === 'looks_color_add') { $op['type'] = 'add'; $op['hex'] = $_POST['hex'] ?? ''; }
+                elseif ($a === 'looks_color_replace') { $op['type'] = 'replace'; $op['index'] = (int)($_POST['index'] ?? 0); $op['hex'] = $_POST['hex'] ?? ''; }
+                elseif ($a === 'looks_color_remove') { $op['type'] = 'remove'; $op['index'] = (int)($_POST['index'] ?? 0); }
+                else { // looks_color_move : haut/bas -> permutation adjacente
+                    $idx = (int)($_POST['index'] ?? 0); $dir = ($_POST['dir'] ?? 'up') === 'down' ? 'down' : 'up';
+                    $cur = looks_get_set(looks_effective_text(db(), $aid), $g, $part, $sid);
+                    if (!$cur) { $ok = false; $msg = '⚠️ Set introuvable.'; break; }
+                    $m = (int)$cur['ncolors']; $swap = $dir === 'up' ? $idx - 1 : $idx + 1;
+                    if ($idx < 1 || $idx > $m || $swap < 1 || $swap > $m) { $ok = false; $msg = '⚠️ Déplacement impossible (bord de liste).'; break; }
+                    $order = range(1, $m); $t = $order[$idx - 1]; $order[$idx - 1] = $order[$swap - 1]; $order[$swap - 1] = $t;
+                    $op['type'] = 'reorder'; $op['order'] = $order;
+                }
+                if (looks_draft_apply(db(), $aid, $op, $err)) {
+                    $lab = ['looks_color_add' => '🎨 Couleur ajoutée', 'looks_color_replace' => '🎨 Couleur remplacée', 'looks_color_remove' => '➖ Couleur retirée', 'looks_color_move' => '↕️ Couleur déplacée'];
+                    $msg = ($lab[$a] ?? '✅ Modifié') . ' au brouillon — non publié.';
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Opération refusée') . '.'; }
+                break;
+            }
+            /* ===== Apparence (étape 3) — droits HC en BROUILLON ===== */
+            case 'looks_hc_set': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $sid = (int)($_POST['set_id'] ?? 0);
+                $status = (string)($_POST['status'] ?? '');
+                $err = null;
+                if (looks_hc_apply(db(), $aid, $sid, $status, $err)) {
+                    $lab = ['libre' => '✅ Libre (tous)', 'hc' => '⭐ Club (HC)', 'inactif' => '⏸ Inactif'];
+                    $msg = '🔐 Accès du set #' . $sid . ' → ' . ($lab[$status] ?? $status) . ' (brouillon, non publié).';
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Opération refusée') . '.'; }
+                break;
+            }
+            case 'looks_hc_bulk': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $status = (string)($_POST['status'] ?? '');
+                $ids = array_values(array_filter(array_map('intval', (array)($_POST['ids'] ?? [])), fn($x) => $x > 0));
+                $err = null;
+                if (!$ids) { $ok = false; $msg = '⚠️ Aucun vêtement sélectionné.'; break; }
+                $n = looks_hc_apply_bulk(db(), $aid, $ids, $status, $err);
+                if ($n > 0) {
+                    $lab = ['libre' => '✅ Libre', 'hc' => '⭐ HC', 'inactif' => '⏸ Inactif'];
+                    $msg = '🔐 ' . $n . ' vêtement' . ($n > 1 ? 's' : '') . ' → ' . ($lab[$status] ?? $status) . ' (brouillon, non publié).';
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Rien appliqué') . '.'; }
+                break;
+            }
+            /* ===== Apparence (étape 4) — publication sécurisée + restauration ===== */
+            case 'looks_publish': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                // Correctif A — forçage UNIQUEMENT si explicitement confirmé
+                // (case cochée côté formulaire). Jamais de forçage silencieux.
+                $force = (($_POST['force'] ?? '') === '1') && (($_POST['force_confirm'] ?? '') === 'oui');
+                $err = null; $rep = looks_publish(db(), $aid, $force, $err);
+                if ($rep) {
+                    $parts = [];
+                    if ($rep['figuredata_written']) $parts[] = 'figuredata (2 copies)';
+                    if ($rep['settings_written'])   $parts[] = 'réglages HC';
+                    $msg = ($rep['forced'] ? '🚀⚠️ Publié EN FORÇANT (LIVE modifié écrasé, tracé)' : '🚀 Publié')
+                        . ' : ' . ($parts ? implode(' + ', $parts) : 'aucun fichier') . ' — '
+                        . (int)$rep['color_changes'] . ' couleur(s), ' . (int)$rep['hc_changes'] . ' accès. '
+                        . 'Snapshot de sécurité #' . (int)$rep['snapshot_id'] . '.'
+                        . ($rep['settings_written'] ? ' ➜ Redémarre l\'émulateur pour appliquer le HC.' : '');
+                } else {
+                    $ok = false;
+                    $msg = '⚠️ ' . ($err ?: 'Publication refusée') . '.';
+                    if (stripos((string)$err, 'modifié depuis') !== false) {
+                        $msg .= ' (Recharge le brouillon depuis le LIVE, ou coche « forcer » en connaissance de cause.)';
+                    }
+                }
+                break;
+            }
+            /* ===== Apparence (correctif A) — baseline / rechargement / sauvegardes ===== */
+            case 'looks_reseed': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $err = null; $rep = looks_draft_reseed(db(), $aid, $err);
+                if ($rep) {
+                    $msg = '🔄 Brouillon rechargé depuis le LIVE (nouvelle référence). Sauvegarde préalable #' . (int)$rep['backup_id'] . ' (restaurable).'
+                        . (empty($rep['files_synced']) ? ' ⚠️ Les 2 copies figuredata LIVE diffèrent.' : '');
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Rechargement impossible') . '.'; }
+                break;
+            }
+            case 'looks_attach_baseline': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $err = null; $rep = looks_draft_attach_baseline(db(), $aid, $err);
+                if ($rep) {
+                    $msg = '📌 Référence (baseline) rattachée au brouillon courant sans en modifier le contenu'
+                        . (empty($rep['files_synced']) ? ' — ⚠️ les 2 copies figuredata LIVE diffèrent.' : '.');
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Rattachement impossible') . '.'; }
+                break;
+            }
+            case 'looks_backup_restore': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $bid = (int)($_POST['id'] ?? 0);
+                $err = null;
+                // Sécurité : ne restaurer qu'une sauvegarde appartenant à l'admin courant.
+                $own = db()->prepare('SELECT admin_id FROM looks_draft_backups WHERE id=?');
+                try { $own->execute([$bid]); $owner = $own->fetchColumn(); } catch (\Throwable $e) { $owner = false; }
+                if ($owner === false || (int)$owner !== $aid) { $ok = false; $msg = '⚠️ Sauvegarde introuvable ou non autorisée.'; break; }
+                $rep = looks_draft_backup_restore(db(), $bid, $err);
+                if ($rep) { $msg = '↩️ Brouillon restauré intégralement depuis la sauvegarde #' . (int)$rep['restored_from'] . '.'; }
+                else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Restauration impossible') . '.'; }
+                break;
+            }
+            case 'looks_tx_resolve_conflict': {
+                $dir = looks_tx_dir_default();
+                $err = null; $rep = looks_tx_resolve_conflict(db(), $dir, 'accept_external', $err);
+                if ($rep) {
+                    $msg = '🧭 Conflit Apparence résolu : état LIVE actuel CONSERVÉ tel quel (rien d\'écrasé). '
+                        . 'Journal archivé (' . h((string)$rep['archive']) . '), sauvegardes .bak/.conflict conservées. '
+                        . 'Pour revenir à un état antérieur, utilise une restauration de snapshot.';
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Résolution impossible') . '.'; }
+                break;
+            }
+            case 'looks_restore': {
+                $aid = (int)($_SESSION['admin']['id'] ?? 0);
+                $err = null; $rep = looks_snapshot_restore(db(), $aid, (int)($_POST['id'] ?? 0), $err);
+                if ($rep) {
+                    $msg = '♻️ Snapshot #' . (int)$rep['restored'] . ' restauré (figuredata + réglages HC). '
+                        . 'Sécurité #' . (int)$rep['safety'] . '. ➜ Redémarre l\'émulateur.';
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Restauration refusée') . '.'; }
+                break;
+            }
+            /* ===== Apparence (correctif B) — reprise d'une transaction inachevée ===== */
+            case 'looks_tx_recover': {
+                $mode = (($_POST['mode'] ?? '') === 'commit') ? 'commit' : 'rollback';
+                $dir  = looks_tx_dir_default();
+                $err  = null;
+                $rep  = $mode === 'commit' ? looks_tx_recover_commit(db(), $dir, $err) : looks_tx_recover_rollback(db(), $dir, $err);
+                if ($rep) {
+                    $msg = $mode === 'commit'
+                        ? '✅ Transaction Apparence finalisée (' . (int)$rep['files'] . ' fichier(s)). ➜ Redémarre l\'émulateur si le HC a changé.'
+                        : '♻️ Transaction Apparence inachevée restaurée en sécurité (' . (int)$rep['files'] . ' fichier(s) remis à l\'état précédent).';
+                } else { $ok = false; $msg = '⚠️ ' . ($err ?: 'Reprise impossible') . '.'; }
+                break;
+            }
             case 'navcat_update':
                 db()->prepare('UPDATE rooms_categories SET name=?, order_id=?, minrole_access=?, allow_trading=? WHERE id=?')->execute([trim($_POST['name'] ?? ''), (int)$_POST['order_id'], (int)$_POST['minrole_access'], isset($_POST['allow_trading']) ? 1 : 0, (int)$_POST['id']]); $msg = '✅ Catégorie mise à jour. Redémarre l\'émulateur pour la voir en jeu.'; break;
             case 'navcat_move':
@@ -1817,6 +2123,23 @@ if ($p === 'journal' && isset($_GET['tail'])) { journal_ajax(); exit; }
 /* ---------- Visionneuse de logs : lecture d'un log (AJAX) ---------- */
 if ($p === 'journal' && isset($_GET['logview'])) { diag_logview(); exit; }
 
+/* ---------- Catalogue (gestion) : export (téléchargement, LECTURE SEULE) ---------- */
+if ($p === 'catalogue2' && isset($_GET['export'])) {
+    $stamp = date('Ymd_His');
+    if (($_GET['export'] ?? '') === 'csv') {
+        $csv = cat_export_csv_items(db(), 'live');
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="catalogue_articles_' . $stamp . '.csv"');
+        echo "\xEF\xBB\xBF" . $csv; // BOM UTF-8 pour Excel
+    } else {
+        $json = cat_export_json(db(), 'live');
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="catalogue_' . $stamp . '.json"');
+        echo $json;
+    }
+    exit;
+}
+
 /* ---------- Rendu ---------- */
 render_header($p);
 switch ($p) {
@@ -1831,6 +2154,37 @@ switch ($p) {
     case 'vouchers': page_vouchers(); break;
     case 'rooms': page_rooms(); break;
     case 'catalogue': page_catalogue(); break;
+    case 'catalogue2': require __DIR__ . '/inc/catalogue2.php'; break;
+    case 'looks':
+        if (($__txp = looks_tx_pending(looks_tx_dir_default())) !== null) {
+            if (!empty($__txp['conflict'])) {
+                // Correctif A — état CONFLICT : rollback INCOMPLET (modif externe).
+                // Bloque TOUTE opération. Résolution manuelle explicite (rang 7).
+                $__ci = looks_tx_conflict_info(looks_tx_dir_default());
+                $__parts = [];
+                if (!empty($__ci['file_conflict'])) $__parts[] = 'fichier figuredata';
+                if (!empty($__ci['hc_conflict']))   $__parts[] = 'réglage HC';
+                echo '<div style="margin:0 0 12px;padding:12px 14px;border:1px solid #c0392b;border-left:4px solid #c0392b;background:#fdecea;border-radius:8px;font-size:14px">'
+                   . '<strong>⛔ CONFLIT Apparence — rollback INCOMPLET</strong> (' . h(implode(' + ', $__parts ?: ['externe'])) . ').<br>'
+                   . 'Une modification externe a été détectée pendant un rollback : l\'état précédent n\'a PAS pu être rétabli entièrement, et rien d\'externe n\'a été écrasé. '
+                   . 'Toute publication / restauration / reprise est BLOQUÉE jusqu\'à résolution manuelle. Les sauvegardes (.bak / .conflict) et le journal sont conservés.<br>'
+                   . '<span style="color:#7a2018">Détail : ' . h((string)($__ci['reason'] ?? '')) . '</span>'
+                   . '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">'
+                   . '<form method="post" style="margin:0" onsubmit="return confirm(\'Confirmer : CONSERVER l\\\'état LIVE actuel tel quel (rien ne sera écrasé) et débloquer ? Pour revenir en arrière, utilise ensuite une restauration de snapshot.\')">' . csrf_field() . '<input type="hidden" name="action" value="looks_tx_resolve_conflict"><button type="submit" style="padding:6px 12px;border:1px solid #c0392b;background:#fff;color:#c0392b;border-radius:6px;cursor:pointer">🧭 Résoudre : conserver l\'état actuel</button></form>'
+                   . '</div></div>';
+            } else {
+                $__canCommit = !$__txp['corrupt'] && $__txp['has_verified'];
+                echo '<div style="margin:0 0 12px;padding:12px 14px;border:1px solid #e0a800;border-left:4px solid #e0a800;background:#fff8e1;border-radius:8px;font-size:14px">'
+                   . '<strong>⚠️ Transaction Apparence inachevée détectée</strong> (étape : ' . h((string)$__txp['last']) . ($__txp['corrupt'] ? ', <em>journal corrompu</em>' : '') . ').<br>'
+                   . 'Une publication/restauration a été interrompue. Résous-la avant toute nouvelle opération.'
+                   . '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">'
+                   . '<form method="post" style="margin:0" onsubmit="return confirm(\'Restaurer l\\\'état précédant la transaction interrompue ?\')">' . csrf_field() . '<input type="hidden" name="action" value="looks_tx_recover"><input type="hidden" name="mode" value="rollback"><button type="submit" style="padding:6px 12px;border:1px solid #c0392b;background:#fff;color:#c0392b;border-radius:6px;cursor:pointer">♻️ Restaurer en sécurité</button></form>'
+                   . ($__canCommit ? '<form method="post" style="margin:0" onsubmit="return confirm(\'Finaliser la publication vérifiée (suppression des .bak) ?\')">' . csrf_field() . '<input type="hidden" name="action" value="looks_tx_recover"><input type="hidden" name="mode" value="commit"><button type="submit" style="padding:6px 12px;border:1px solid #2e7d32;background:#fff;color:#2e7d32;border-radius:6px;cursor:pointer">✅ Terminer la publication</button></form>' : '')
+                   . '</div></div>';
+            }
+        }
+        require __DIR__ . '/inc/looks.php';
+        break;
     case 'navcats': page_navcats(); break;
     case 'convert': page_convert(); break;
     case 'bots': page_bots(); break;
@@ -1866,7 +2220,7 @@ render_footer();
 
 /* ============ ACCÈS AUX ONGLETS PAR RANG ============ */
 function admin_nav(): array {
-    return ['dashboard' => ['🏠', 'Accueil'], 'stats' => ['📈', 'Statistiques'], 'veille' => ['🔎', 'Veille & signalements'], 'search' => ['🔍', 'Recherche'], 'news' => ['📰', 'Actualités'], 'sitemgr' => ['🌐', 'Gestion du Site'], 'rooms' => ['🏛️', 'Salles & décors'], 'models' => ['🏗️', 'Modèles de salles'], 'navcats' => ['🧭', 'Catégories navigateur'], 'catalogue' => ['🛋️', 'Catalogue'], 'packages' => ['📦', 'Packs catalogue'], 'furni' => ['🪑', 'Meubles (défs)'], 'convert' => ['🔧', 'Convertir furni'], 'bots' => ['🤖', 'Bots'], 'trax' => ['🎵', 'Trax'], 'users' => ['👥', 'Joueurs'], 'messages' => ['💬', 'Messagerie'], 'alerts' => ['📢', 'Alertes & annonces'], 'badges' => ['📛', 'Badges'], 'ranks' => ['🎖️', 'Rangs'], 'staff' => ['👮', 'Gestion du personnel'], 'games' => ['🎮', 'Jeux'], 'gamemaps' => ['🗺️', 'Cartes de jeux'], 'events' => ['🎉', 'Événements'], 'recycler' => ['♻️', 'Recycleur'], 'vouchers' => ['🎁', 'Codes promo'], 'moderation' => ['🚫', 'Modération'], 'homemod' => ['🏠', 'Modération des Homes'], 'bus' => ['🚌', 'Bus (Infobus)'], 'commandes' => ['⌨️', 'Commandes en jeu'], 'textes' => ['💬', 'Textes du jeu'], 'settings' => ['⚙️', 'Réglages'], 'access' => ['🔒', 'Accès admin'], 'audit' => ['📜', 'Journal admin'], 'mysql' => ['🗄️', 'Base MySQL'], 'server' => ['🖥️', 'Serveur'], 'journal' => ['📡', 'Journal & diagnostics'], 'wordfilter' => ['🤬', 'Filtre de mots'], 'security' => ['🛡️', 'Sécurité'], 'maintenance' => ['🚧', 'Maintenance']];
+    return ['dashboard' => ['🏠', 'Accueil'], 'stats' => ['📈', 'Statistiques'], 'veille' => ['🔎', 'Veille & signalements'], 'search' => ['🔍', 'Recherche'], 'news' => ['📰', 'Actualités'], 'sitemgr' => ['🌐', 'Gestion du Site'], 'rooms' => ['🏛️', 'Salles & décors'], 'models' => ['🏗️', 'Modèles de salles'], 'navcats' => ['🧭', 'Catégories navigateur'], 'catalogue' => ['🛋️', 'Catalogue (ancien)'], 'catalogue2' => ['🗂️', 'Catalogue'], 'packages' => ['📦', 'Packs catalogue'], 'furni' => ['🪑', 'Meubles (défs)'], 'convert' => ['🔧', 'Convertir furni'], 'bots' => ['🤖', 'Bots'], 'looks' => ['🧥', 'Vêtements & couleurs'], 'trax' => ['🎵', 'Trax'], 'users' => ['👥', 'Joueurs'], 'messages' => ['💬', 'Messagerie'], 'alerts' => ['📢', 'Alertes & annonces'], 'badges' => ['📛', 'Badges'], 'ranks' => ['🎖️', 'Rangs & grades'], 'staff' => ['👮', 'Équipe'], 'games' => ['🎮', 'Jeux'], 'gamemaps' => ['🗺️', 'Cartes de jeux'], 'events' => ['🎉', 'Événements'], 'recycler' => ['♻️', 'Recycleur'], 'vouchers' => ['🎁', 'Codes promo'], 'moderation' => ['🚫', 'Modération'], 'homemod' => ['🏠', 'Habbo Homes'], 'bus' => ['🚌', 'Bus (Infobus)'], 'commandes' => ['⌨️', 'Commandes en jeu'], 'textes' => ['💬', 'Textes du jeu'], 'settings' => ['⚙️', 'Réglages'], 'access' => ['🔒', 'Accès admin'], 'audit' => ['📜', 'Journal admin'], 'mysql' => ['🗄️', 'Explorateur MySQL'], 'server' => ['🖥️', 'Serveur Kepler'], 'journal' => ['📡', 'Journal & diagnostics'], 'wordfilter' => ['🤬', 'Filtre de mots'], 'security' => ['🛡️', 'Sécurité'], 'maintenance' => ['🚧', 'Maintenance']];
 }
 function tab_default_rank(string $tab): int {
     $d = [
@@ -1875,20 +2229,19 @@ function tab_default_rank(string $tab): int {
         // Sensible : modération / gestion joueurs (rang par défaut MIN_RANK=5 et plus)
         'homemod' => 6, 'veille' => 6,
         // Technique / administration (rang 7)
-        'mysql' => 7, 'server' => 7, 'settings' => 7, 'ranks' => 7, 'staff' => 7, 'textes' => 7, 'access' => 7, 'audit' => 7, 'convert' => 7, 'journal' => 7, 'security' => 7, 'maintenance' => 7,
+        'mysql' => 7, 'server' => 7, 'settings' => 7, 'ranks' => 7, 'staff' => 7, 'textes' => 7, 'access' => 7, 'audit' => 7, 'convert' => 7, 'journal' => 7, 'security' => 7, 'maintenance' => 7, 'looks' => 7,
     ];
     return $d[$tab] ?? MIN_RANK;
 }
 function nav_groups(): array {
     return [
         '' => ['dashboard', 'search', 'stats', 'alerts'],
+        'Communauté' => ['users', 'badges', 'ranks', 'staff'],
+        'Modération' => ['messages', 'moderation', 'homemod', 'veille', 'wordfilter', 'audit'],
+        'Hôtel' => ['rooms', 'models', 'gamemaps', 'navcats', 'bots', 'games', 'looks', 'trax', 'vouchers', 'events', 'bus'],
+        'Catalogue' => ['catalogue2', 'catalogue', 'packages', 'furni', 'recycler', 'convert'],
         'Site & contenus' => ['sitemgr', 'news'],
-        'Joueurs' => ['users', 'badges', 'ranks', 'staff'],
-        'Modération & assistance' => ['messages', 'moderation', 'homemod', 'commandes', 'wordfilter', 'audit'],
-        'Hôtel & appartements' => ['rooms', 'models', 'gamemaps', 'bots', 'games'],
-        'Catalogue & économie' => ['catalogue', 'navcats', 'packages', 'furni', 'convert', 'trax', 'recycler', 'vouchers'],
-        'Animations' => ['events', 'bus'],
-        'Technique' => ['settings', 'security', 'maintenance', 'textes', 'access', 'mysql', 'server', 'journal'],
+        'Système' => ['settings', 'security', 'maintenance', 'commandes', 'textes', 'access', 'server', 'mysql', 'journal'],
     ];
 }
 function ensure_tab_perms(): void {
@@ -3692,6 +4045,11 @@ function action_tab(string $a): string {
         'srv_rk_start' => 'server', 'srv_rk_cancel' => 'server', // Redémarrage Kepler : droit « Technique → Serveur » (rang 7)
         // Catalogue & mobis
         'cat_item' => 'catalogue', 'cat_page' => 'catalogue', 'cat_page_move' => 'catalogue', 'cat_bulk' => 'catalogue',
+        'cat2_draft_new' => 'catalogue2', 'cat2_draft_discard' => 'catalogue2', 'cat2_stage_item' => 'catalogue2', 'cat2_stage_page' => 'catalogue2', 'cat2_unstage_item' => 'catalogue2', 'cat2_unstage_page' => 'catalogue2', 'cat2_publish' => 'catalogue2', 'cat2_snapshot' => 'catalogue2', 'cat2_restore' => 'catalogue2', 'cat2_bulk' => 'catalogue2', 'cat2_reorder' => 'catalogue2', 'cat2_clean_orphans' => 'catalogue2', 'cat2_fix_orphans_move' => 'catalogue2', 'cat2_cat_vis' => 'catalogue2', 'cat2_merge_cat' => 'catalogue2', 'cat2_delete_cat' => 'catalogue2', 'cat2_hide_broken' => 'catalogue2', 'cat2_repair_flag' => 'catalogue2', 'cat2_repair_unflag' => 'catalogue2',
+        'looks_draft_new' => 'looks', 'looks_draft_discard' => 'looks', 'looks_color_add' => 'looks', 'looks_color_replace' => 'looks', 'looks_color_remove' => 'looks', 'looks_color_move' => 'looks',
+        'looks_hc_set' => 'looks', 'looks_hc_bulk' => 'looks',
+        'looks_publish' => 'looks', 'looks_restore' => 'looks', 'looks_tx_recover' => 'looks',
+        'looks_reseed' => 'looks', 'looks_attach_baseline' => 'looks', 'looks_backup_restore' => 'looks', 'looks_tx_resolve_conflict' => 'looks',
         'navcat_update' => 'navcats', 'navcat_move' => 'navcats',
         'pkg_add' => 'packages', 'pkg_update' => 'packages', 'pkg_delete' => 'packages',
         'def_update' => 'furni', 'furni_def_save' => 'furni', 'furni_def_restore' => 'furni', 'furni_name_sync' => 'furni', 'furni_all' => 'furni', 'furni_give_me' => 'furni',
@@ -4784,138 +5142,89 @@ function alerts_sec_veille(): void {
 function page_dashboard(): void {
     $d = db();
     $users = (int)$d->query('SELECT COUNT(*) FROM users')->fetchColumn();
-    $rooms = (int)$d->query("SELECT COUNT(*) FROM rooms WHERE owner_id='0'")->fetchColumn();
-    $priv = (int)$d->query("SELECT COUNT(*) FROM rooms WHERE owner_id<>'0'")->fetchColumn();
-    $items = (int)$d->query('SELECT COUNT(*) FROM catalogue_items')->fetchColumn();
-    $bans = (int)$d->query('SELECT COUNT(*) FROM users_bans')->fetchColumn();
-    $economy = (int)$d->query('SELECT COALESCE(SUM(credits),0) FROM users')->fetchColumn();
     $online = $d->query("SELECT value FROM settings WHERE setting='players.online'")->fetchColumn();
     $emu = emu_running();
-    page_title('Tableau de bord', 'Vue d\'ensemble de ton hôtel');
+    $onlineN = ($online !== false) ? (int)$online : 0;
 
-    /* --- Alerte : boîte de réception (messages joueurs + demandes MDP) --- */
-    $inbox = inbox_pending();
-    if ($inbox > 0) {
-        echo '<a class="alertbar" href="?p=messages">💬 <b>' . $inbox . ' élément' . ($inbox > 1 ? 's' : '') . '</b> en attente dans la messagerie (messages / demandes de mot de passe) — clique pour traiter &raquo;</a>';
-    }
+    // KPI : CFH ouverts + brouillons catalogue
+    $cfh = 0; if (tab_allowed('alerts')) { try { $cfh = (int)cfh_pending_count(); } catch (Throwable $e) {} }
+    $draft = 0; try { $draft = (int)$d->query("SELECT COUNT(*) FROM cat_drafts WHERE status='open'")->fetchColumn(); } catch (Throwable $e) {}
 
-    /* --- À TRAITER (en premier : ce qui demande une action du staff) --- */
+    echo '<div class="dash">';
+
+    /* --- En-tête (titre + sous-titre + actions) --- */
+    echo '<div class="page-h"><div><h1>Tableau de bord</h1><p>' . ($emu ? '🟢 Hôtel en ligne' : '🔴 Émulateur arrêté') . ' · ' . $onlineN . ' joueur' . ($onlineN > 1 ? 's' : '') . ' en ligne</p></div><span class="sp"></span>';
+    if (tab_allowed('journal')) echo '<a class="btn btn--ghost" href="?p=journal">🩺 Diagnostics</a>';
+    echo '<form method="post" class="js" data-reload data-confirm="Redémarrer l\'émulateur Kepler maintenant ?" style="margin:0">' . csrf_field() . '<input type="hidden" name="action" value="srv_restart"><button class="btn btn--primary">🔄 Redémarrer Kepler</button></form>';
+    echo '</div>';
+
+    /* --- KPI (4 tuiles) --- */
+    echo '<div class="kpis">';
+    echo '<a class="kpi green" href="?p=search" title="Voir les joueurs en ligne"><span class="ic">🟢</span><span class="tx"><b id="dashOnline">' . $onlineN . '</b><span>En ligne</span></span></a>';
+    echo '<a class="kpi" href="?p=users" title="Voir tous les comptes"><span class="ic">👤</span><span class="tx"><b>' . number_format($users, 0, ',', ' ') . '</b><span>Comptes</span></span></a>';
+    if (tab_allowed('alerts')) echo '<a class="kpi ' . ($cfh > 0 ? 'red' : '') . '" href="?p=alerts&sec=cfh" title="Traiter les appels à l\'aide"><span class="ic">🆘</span><span class="tx"><b id="dashCfhCount">' . $cfh . '</b><span>CFH ouverts</span></span></a>';
+    echo '<a class="kpi gold" href="?p=catalogue2" title="Ouvrir le brouillon du catalogue"><span class="ic">✎</span><span class="tx"><b>' . $draft . '</b><span>Brouillon catalogue</span></span></a>';
+    echo '</div>';
+
+    /* --- Deux colonnes --- */
+    echo '<div class="cols">';
+
+    /* ===== Colonne gauche ===== */
+    echo '<div class="grid" style="align-content:start">';
+
+    // À traiter
     $todo = [];
-    if (tab_allowed('alerts')) { try { $todo[] = ['🆘', cfh_pending_count(), 'Appels à l\'aide', '?p=alerts&sec=cfh']; } catch (Throwable $e) {} }
-    if (tab_allowed('homemod')) { try { $todo[] = ['🚩', (int)$d->query("SELECT COUNT(*) FROM home_reports WHERE status='new'")->fetchColumn(), 'Signalements Homes', '?p=homemod&sec=reports']; } catch (Throwable $e) {} }
-    if (tab_allowed('messages') && function_exists('conv_unread_staff')) { try { $todo[] = ['💬', conv_unread_staff(), 'Conversations à répondre', '?p=messages&vue=assistance']; } catch (Throwable $e) {} }
-    if (tab_allowed('messages')) { try { $todo[] = ['🔑', (int)$d->query("SELECT COUNT(*) FROM password_resets WHERE status='pending'")->fetchColumn(), 'Récupération de compte', '?p=messages&vue=recovery']; } catch (Throwable $e) {} }
-    if (tab_allowed('messages')) { try { $todo[] = ['📨', (int)$d->query("SELECT COUNT(*) FROM contact_messages WHERE status='new'")->fetchColumn(), "Anciens messages à reprendre", '?p=messages&vue=recovery']; } catch (Throwable $e) {} }
-    // On ne garde que ce qui demande réellement une action (compteur > 0), le plus urgent d'abord.
-    $todo = array_values(array_filter($todo, fn($t) => (int)$t[1] > 0));
-    usort($todo, fn($a, $b) => (int)$b[1] - (int)$a[1]);
-    echo '<h3 class="sec" style="margin:2px 0 10px">À traiter</h3>';
-    if (!$todo) echo '<div class="panel"><div class="empty" style="padding:14px">✅ Rien à traiter pour le moment — tout est à jour 🎉</div></div>';
+    if (tab_allowed('alerts') && $cfh > 0) $todo[] = ['red', 'Urgent', $cfh . ' appel' . ($cfh > 1 ? 's' : '') . ' à l\'aide (CFH) en attente', 'à traiter en priorité', '?p=alerts&sec=cfh', 'Traiter', 'btn--danger'];
+    if (tab_allowed('messages')) { try { $c = (int)$d->query("SELECT COUNT(*) FROM password_resets WHERE status='pending'")->fetchColumn(); if ($c > 0) $todo[] = ['gold', 'Modération', $c . ' demande' . ($c > 1 ? 's' : '') . ' de récupération de mot de passe', 'en attente de validation', '?p=messages&vue=recovery', 'Ouvrir', '']; } catch (Throwable $e) {} }
+    if (tab_allowed('messages') && function_exists('conv_unread_staff')) { try { $c = (int)conv_unread_staff(); if ($c > 0) $todo[] = ['blue', 'Messagerie', $c . ' message' . ($c > 1 ? 's' : '') . ' joueur non lus', 'conversations à répondre', '?p=messages&vue=assistance', 'Lire', '']; } catch (Throwable $e) {} }
+    if (tab_allowed('homemod')) { try { $c = (int)$d->query("SELECT COUNT(*) FROM home_reports WHERE status='new'")->fetchColumn(); if ($c > 0) $todo[] = ['gold', 'Homes', $c . ' signalement' . ($c > 1 ? 's' : '') . ' de Home', 'à modérer', '?p=homemod&sec=reports', 'Voir', '']; } catch (Throwable $e) {} }
+    if ($draft > 0) $todo[] = ['gold', 'Catalogue', $draft . ' brouillon' . ($draft > 1 ? 's' : '') . ' prêt à publier', 'snapshot disponible', '?p=catalogue2', 'Aperçu', ''];
+
+    echo '<div class="panel"><div class="ph"><h3>📌 À traiter</h3><span class="sp"></span><a href="?p=messages">Tout voir →</a></div><div class="bd">';
+    if (!$todo) echo '<div class="empty" style="padding:6px 2px">✅ Rien à traiter — tout est à jour 🎉</div>';
     else {
-        echo '<div class="todo">';
-        foreach ($todo as $t) { $idAttr = (strpos((string)$t[3], 'p=alerts') !== false) ? ' id="dashCfhCount"' : ''; echo '<a class="todocard urgent" href="' . $t[3] . '"><span class="tn"' . $idAttr . '>' . (int)$t[1] . '</span><span class="tl">' . $t[0] . ' ' . h($t[2]) . '</span></a>'; }
-        echo '</div>';
+        echo '<ul class="todo">';
+        foreach ($todo as $t) echo '<li><span class="chip ' . $t[0] . '">' . h($t[1]) . '</span><span class="lbl">' . h($t[2]) . '<small>' . h($t[3]) . '</small></span><a class="btn sm ' . $t[6] . '" href="' . $t[4] . '">' . h($t[5]) . '</a></li>';
+        echo '</ul>';
     }
-
-    /* --- Indicateurs utiles d'abord --- */
-    echo '<div class="grid">';
-    stat_box('🟢', $online !== false ? $online : '0', 'En ligne', 'green', 'dashOnline');
-    stat_box('👥', $users, 'Comptes', 'blue');
-    stat_box('🏠', $priv, 'Appartements', 'blue');
-    stat_box('🏛️', $rooms, 'Salles publiques', 'blue');
-    stat_box('💰', number_format($economy, 0, ',', ' '), 'Crédits en circulation', 'gold');
-    stat_box($emu ? '🟢' : '🔴', $emu ? 'En marche' : 'Arrêté', 'Émulateur', $emu ? 'green' : 'red');
-    echo '</div>';
-
-    /* --- Santé du site (technicien) : carte compacte vers Journal & diagnostics --- */
-    if (tab_allowed('journal')) {
-        $hs = diag_health_summary();
-        $prob = [];
-        if ($hs['lockdown']) $prob[] = '🔒 Site verrouillé (lockdown actif)';
-        if ((int)$hs['jsErr'] > 0) $prob[] = '⚡ ' . (int)$hs['jsErr'] . ' erreur' . ($hs['jsErr'] > 1 ? 's' : '') . ' JS (24 h)';
-        if (!$hs['emu']) $prob[] = '🔴 Émulateur arrêté';
-        if (!$hs['minerva']) $prob[] = '🎨 Avatars (Minerva) arrêtés';
-        if ((int)$hs['bad'] > 0) $prob[] = '⚠️ ' . (int)$hs['bad'] . ' test(s) en échec';
-        $hcol = $hs['col'] === 'red' ? 'var(--red)' : ($hs['col'] === 'blue' ? 'var(--acc)' : 'var(--green)');
-        $hbg  = $hs['col'] === 'red' ? 'rgba(229,72,77,.08)' : 'var(--panel2)';
-        echo '<a href="?p=journal" class="panel" style="display:flex;align-items:center;gap:14px;text-decoration:none;color:inherit;margin-top:14px;border-left:4px solid ' . $hcol . ';background:' . $hbg . '">';
-        echo '<div style="font-size:26px;line-height:1">' . ($hs['col'] === 'red' ? '🩺' : ($hs['col'] === 'blue' ? '🩺' : '💚')) . '</div>';
-        echo '<div style="flex:1;min-width:0">';
-        echo '<div style="font-weight:800;font-size:15px">Santé du site — <span style="color:' . $hcol . '">' . (int)$hs['score'] . '%</span></div>';
-        if ($prob) echo '<div class="muted sm" style="margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' . h(implode(' · ', $prob)) . '</div>';
-        else echo '<div class="muted sm" style="margin-top:3px">✅ Tous les services répondent, aucune erreur récente.</div>';
-        echo '</div>';
-        echo '<span class="rk" style="background:' . $hcol . ';white-space:nowrap">Journal & diagnostics →</span>';
-        echo '</a>';
-    }
-
-    /* --- Appels à l'aide : tuiles (si activité) --- */
-    if (tab_allowed('alerts')) {
-        $cfhOpen = 0; $cfhToday = 0; $cfhWeek = 0; $cfhAvg = null;
-        try {
-            ensure_calls_for_help();
-            $cfhOpen  = (int)$d->query("SELECT COUNT(*) FROM calls_for_help WHERE status='open'")->fetchColumn();
-            $cfhToday = (int)$d->query("SELECT COUNT(*) FROM calls_for_help WHERE created_at >= CURDATE()")->fetchColumn();
-            $cfhWeek  = (int)$d->query("SELECT COUNT(*) FROM calls_for_help WHERE created_at >= (NOW() - INTERVAL 7 DAY)")->fetchColumn();
-            $av = $d->query("SELECT AVG(TIMESTAMPDIFF(SECOND, created_at, closed_at)) FROM calls_for_help WHERE status='closed' AND closed_at IS NOT NULL AND closed_at >= (NOW() - INTERVAL 30 DAY)")->fetchColumn();
-            if ($av !== null && $av !== false) $cfhAvg = max(0, (int)round(((float)$av) / 60));
-        } catch (Throwable $e) {}
-        if ($cfhOpen > 0 || $cfhWeek > 0) {
-            echo '<h3 class="sec" style="margin:18px 0 10px">🆘 Appels à l\'aide <a class="lnk" href="?p=alerts&sec=cfh" style="font-size:13px;font-weight:400">Ouvrir →</a></h3><div class="grid">';
-            stat_box('🆘', $cfhOpen, 'En attente', $cfhOpen > 0 ? 'red' : 'blue', 'dashCfhOpen');
-            stat_box('📅', $cfhToday, 'Aujourd\'hui', 'blue');
-            stat_box('🗓️', $cfhWeek, '7 jours', 'blue');
-            if ($cfhAvg !== null) stat_box('⏱️', $cfhAvg . ' min', 'Délai moyen', 'gold');
-            echo '</div>';
-        }
-    }
-
-    /* --- Activité (large) + Actions fréquentes (côté) --- */
-    echo '<div class="dcols">';
-    echo '<div class="panel"><div class="ph"><h3>🕓 Activité récente</h3><span class="muted sm" style="margin-left:auto"><span id="dashOnline2">' . ($online !== false ? (int)$online : 0) . '</span> en ligne</span></div><table class="clean"><tr><th>Joueur</th><th>Rang</th><th>Dernière connexion</th></tr>';
-    foreach ($d->query('SELECT username,rank,last_online FROM users WHERE last_online>0 ORDER BY last_online DESC LIMIT 10') as $u) {
-        $ago = (int)$u['last_online']; $when = $ago > 0 ? date('d/m/Y H:i', $ago) : '—'; $recent = $ago > (time() - 300);
-        echo '<tr><td><b>' . h($u['username']) . '</b>' . ($recent ? ' <span class="rk" style="background:#2bbf5b">actif</span>' : '') . '</td><td>' . rank_badge((int)$u['rank']) . '</td><td class="sm muted">' . $when . '</td></tr>';
-    }
-    echo '</table></div>';
-
-    echo '<div class="panel"><div class="ph"><h3>⚡ Actions fréquentes</h3></div><div class="qa">';
-    echo '<a class="qabtn" href="?p=users">➕<span>Créer un compte</span></a>';
-    echo '<a class="qabtn" href="?p=search">🔍<span>Rechercher un joueur</span></a>';
-    echo '<a class="qabtn" href="?p=sitemgr&sec=news&new=1">📰<span>Publier une actualité</span></a>';
-    echo '<a class="qabtn" href="?p=alerts&sec=send">📢<span>Alerte à l\'hôtel</span></a>';
-    echo '<a class="qabtn" href="?p=server">💾<span>Sauvegarder la base</span></a>';
-    echo '</div>';
-    echo '<form method="post" class="js" data-reload data-confirm="Donner des crédits à TOUS les joueurs ?" style="margin-top:12px;display:flex;align-items:flex-end">' . csrf_field() . '<input type="hidden" name="action" value="credits_all"><label style="flex:1">💰 Crédits à tous les joueurs<input type="number" name="delta" value="500"></label><button class="mini" style="margin-left:8px">Distribuer</button></form>';
     echo '</div></div>';
 
-    /* --- Journal admin + bannissements --- */
-    echo '<div class="cols">';
-    // Aperçu du journal admin : SOUS le même contrôle d'accès que l'onglet Journal.
-    if (tab_allowed('audit')) {
-        echo '<div class="panel"><div class="ph"><h3>📜 Dernières actions admin</h3><a class="lnk" href="?p=audit">Voir tout →</a></div>';
-        try {
-            ensure_admin_log();
-            $logs = $d->query('SELECT author,action,detail,created_at FROM admin_log ORDER BY id DESC LIMIT 8')->fetchAll();
-            if (!$logs) echo '<div class="empty">Aucune action enregistrée.</div>';
-            else { echo '<table class="clean"><tr><th>Quand</th><th>Qui</th><th>Action</th></tr>'; foreach ($logs as $l) echo '<tr><td class="sm muted" style="white-space:nowrap">' . h(date('d/m H:i', strtotime((string)$l['created_at']))) . '</td><td class="sm"><b>' . h($l['author']) . '</b></td><td class="sm">' . h(($l['detail'] ?? '') !== '' ? $l['detail'] : $l['action']) . '</td></tr>'; echo '</table>'; }
-        } catch (Throwable $e) { echo '<div class="empty">Journal indisponible.</div>'; }
-        echo '</div>';
+    // Activité récente
+    echo '<div class="panel"><div class="ph"><h3>🕓 Activité récente</h3><span class="sp"></span><span class="hint"><span class="on-dot"></span> <span id="dashOnline2">' . $onlineN . '</span> en ligne</span></div><div class="bd" style="padding:0"><table class="clean"><tr><th>Joueur</th><th>Rang</th><th>Dernière connexion</th><th></th></tr>';
+    foreach ($d->query('SELECT id,username,rank,last_online FROM users WHERE last_online>0 ORDER BY last_online DESC LIMIT 6') as $u) {
+        $ago = (int)$u['last_online']; $recent = $ago > (time() - 300);
+        $when = $recent ? 'à l\'instant' : ($ago > 0 ? date('d/m H:i', $ago) : '—');
+        echo '<tr><td><b>' . h($u['username']) . '</b></td><td>' . rank_badge((int)$u['rank']) . '</td><td class="muted sm">' . h($when) . '</td><td><a href="?p=users&id=' . (int)$u['id'] . '">Fiche</a></td></tr>';
     }
-    echo '<div class="panel"><div class="ph"><h3>🚫 Bannissements récents</h3><a class="lnk" href="?p=moderation">Gérer →</a></div>';
-    $br = $d->query('SELECT b.banned_value,b.message,b.ban_type,u.username FROM users_bans b LEFT JOIN users u ON (b.ban_type=\'USER_ID\' AND u.id=b.banned_value) ORDER BY b.banned_until DESC LIMIT 6')->fetchAll();
-    if (!$br) echo '<div class="empty">Aucun bannissement 🎉</div>';
-    else { echo '<table class="clean"><tr><th>Cible</th><th>Motif</th></tr>'; foreach ($br as $b) echo '<tr><td>' . h($b['ban_type'] === 'USER_ID' ? ('👤 ' . ($b['username'] ?? $b['banned_value'])) : $b['banned_value']) . '</td><td class="muted sm">' . h($b['message']) . '</td></tr>'; echo '</table>'; }
-    echo '</div></div>';
-
-    /* --- Classements (relégués après l'utile) --- */
-    echo '<div class="cols">';
-    echo '<div class="panel"><div class="ph"><h3>🆕 Derniers inscrits</h3><a class="lnk" href="?p=users">Voir tout →</a></div><table class="clean"><tr><th>Nom</th><th>Rang</th><th>Crédits</th></tr>';
-    foreach ($d->query('SELECT username,rank,credits FROM users ORDER BY id DESC LIMIT 6') as $u) echo '<tr><td><b>' . h($u['username']) . '</b></td><td>' . rank_badge((int)$u['rank']) . '</td><td>' . (int)$u['credits'] . '</td></tr>';
-    echo '</table></div>';
-    echo '<div class="panel"><div class="ph"><h3>🏆 Joueurs les plus riches</h3></div><table class="clean"><tr><th>Nom</th><th>Rang</th><th>Crédits</th></tr>';
-    foreach ($d->query('SELECT username,rank,credits FROM users ORDER BY credits DESC LIMIT 6') as $u) echo '<tr><td><b>' . h($u['username']) . '</b></td><td>' . rank_badge((int)$u['rank']) . '</td><td>' . number_format((int)$u['credits'], 0, ',', ' ') . '</td></tr>';
     echo '</table></div></div>';
+
+    echo '</div>'; // fin colonne gauche
+
+    /* ===== Colonne droite ===== */
+    echo '<div class="grid" style="align-content:start">';
+
+    // Actions fréquentes
+    echo '<div class="panel"><div class="ph"><h3>⚡ Actions fréquentes</h3></div><div class="bd"><div class="qa">';
+    echo '<a class="btn" href="?p=search">🔎 Rechercher un joueur</a>';
+    echo '<a class="btn" href="?p=badges">🎁 Distribuer un badge</a>';
+    echo '<a class="btn" href="?p=sitemgr&sec=news&new=1">📰 Nouvelle actualité</a>';
+    echo '<a class="btn" href="?p=alerts&sec=send">📢 Alerte à l\'hôtel</a>';
+    echo '</div>';
+    echo '<form method="post" class="js" data-reload data-confirm="Donner des crédits à TOUS les joueurs ?" style="margin-top:10px;display:flex;gap:7px;align-items:flex-end">' . csrf_field() . '<input type="hidden" name="action" value="credits_all"><div class="field" style="flex:1;margin:0"><label>💰 Crédits à tous</label><input type="number" name="delta" value="500"></div><button class="btn btn--gold">Distribuer</button></form>';
+    echo '</div></div>';
+
+    // Créer un joueur
+    echo '<div class="panel"><div class="ph"><h3>➕ Créer un joueur</h3></div><div class="bd">';
+    echo '<form method="get" action="" style="margin:0"><input type="hidden" name="p" value="users">';
+    echo '<div class="field"><label>Pseudo</label><input name="new_user" placeholder="ex. NouveauHabbo"></div>';
+    echo '<div class="field"><label>Rang</label><select name="new_rank"><option value="1">Membre (1)</option><option value="4">Guide (4)</option><option value="5">Modérateur (5)</option></select></div>';
+    echo '<div style="display:flex;gap:8px;margin-top:4px"><button class="btn btn--primary">Créer</button><a class="btn btn--ghost" href="?p=users">Voir les joueurs</a></div>';
+    echo '</form></div></div>';
+
+    echo '</div>'; // fin colonne droite
+
+    echo '</div>'; // fin cols
+    echo '</div>'; // fin dash
 }
 
 function page_rooms(): void {
@@ -5490,9 +5799,22 @@ function page_bots(): void {
     echo '</table></div>';
 }
 
+/* Barre d'onglets commune au pôle « Communauté » (Joueurs / Badges / Rangs / Équipe).
+   Chaque onglet reste sa propre page (?p=...), gardée par son rang. */
+function community_tabs(string $active): void {
+    $items = ['users' => ['👥', 'Joueurs'], 'badges' => ['📛', 'Badges'], 'ranks' => ['🎖️', 'Rangs & grades'], 'staff' => ['👮', 'Équipe']];
+    $out = '';
+    foreach ($items as $k => $t) {
+        if (!tab_allowed($k)) continue;
+        $out .= '<a href="?p=' . $k . '" class="' . ($k === $active ? 'on' : '') . '">' . $t[0] . ' ' . h($t[1]) . '</a>';
+    }
+    if ($out !== '') echo '<div class="subtabs">' . $out . '</div>';
+}
+
 function page_users(): void {
     $q = trim($_GET['q'] ?? ''); $pg = cur_page(); $off = ($pg - 1) * PER_PAGE;
     page_title('Joueurs', 'Gère les comptes, rangs, crédits et mots de passe');
+    community_tabs('users');
     echo '<div class="panel"><div class="ph"><h3>➕ Créer un compte</h3></div><form method="post" class="js row" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="user_create">
         <label>Nom<input name="username" required></label><label>Mot de passe<input name="newpass" required></label><label>Anniversaire<input name="birthday" placeholder="JJ/MM/AAAA" value="01/01/1990"></label><label>Rang<select name="rank">' . rank_options(1) . '</select></label><button>Créer</button>
         <span class="muted sm" style="align-self:center">Rangs 1→7 (5 = Super Hobba, 6 = Modérateur, 7 = Administrateur). Kepler n\'a pas de rang « HabboX ».</span></form></div>';
@@ -5549,6 +5871,7 @@ function page_users(): void {
 
 function page_badges(): void {
     page_title('Badges', 'Attribue des badges aux joueurs et par rang');
+    community_tabs('badges');
     $codes = badge_codes();
     $u = trim($_GET['u'] ?? '');
     echo '<div class="cols">';
@@ -5560,19 +5883,24 @@ function page_badges(): void {
         <p class="muted sm">Astuce : clique un badge dans la galerie ci-dessous pour remplir le code automatiquement.</p></div>';
     echo '<div class="panel"><div class="ph"><h3>🎁 Donner un badge à TOUS les joueurs</h3></div>
         <form method="post" class="js row" data-reload data-confirm="Donner ce badge à tous les joueurs ?">' . csrf_field() . '<input type="hidden" name="action" value="badge_all"><label>Code badge<input name="badge" maxlength="3" placeholder="EVT" required style="width:100px;text-transform:uppercase"></label><button>🎁 Distribuer à tous</button><span class="muted sm" style="align-self:center">Parfait pour un event / cadeau.</span></form></div>';
-    echo '<div class="panel"><div class="ph"><h3>🎖️ Badges automatiques par rang</h3></div>';
+    echo '</div>'; // fin .cols
+    echo '<div class="panel"><div class="ph"><h3>🎖️ Badges automatiques par rang</h3><span class="muted sm" style="margin-left:auto">Donnés à la connexion selon le rang du joueur</span></div>';
     $rb = []; foreach (db()->query('SELECT rank,badge FROM rank_badges ORDER BY rank') as $r) $rb[(int)$r['rank']][] = $r['badge'];
-    echo '<form method="post" class="js row" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="rank_badge_add">
+    echo '<div class="rbwrap">';
+    echo '<form method="post" class="js row rbadd" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="rank_badge_add">
         <label>Rang<select name="rank">' . rank_options(6) . '</select></label>
         <label>Code<input name="badge" maxlength="3" required style="width:90px;text-transform:uppercase"></label><button>Ajouter</button></form>';
-    echo '<table class="clean" style="margin-top:10px"><tr><th>Rang</th><th>Badges</th></tr>';
+    echo '<div class="rbrow">';
     foreach (RANKS as $n => $lbl) {
-        echo '<tr><td>' . rank_badge($n) . '</td><td style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">';
-        if (empty($rb[$n])) echo '<span class="muted">—</span>';
+        echo '<div class="rbcell">' . rank_badge($n) . '<div class="rbbadges">';
+        if (empty($rb[$n])) echo '<span class="rbnone">—</span>';
         else foreach ($rb[$n] as $bc) echo '<span class="bchip">' . badge_img($bc) . '<form method="post" class="js" data-reload style="display:inline"><input type="hidden" name="action" value="rank_badge_remove"><input type="hidden" name="rank" value="' . $n . '"><input type="hidden" name="badge" value="' . h($bc) . '">' . csrf_field() . '<button class="mini ghost" title="Retirer">✕</button></form></span>';
-        echo '</td></tr>';
+        echo '</div></div>';
     }
-    echo '</table></div></div>';
+    // Tuiles spéciales en LECTURE SEULE : badges auto gérés en dur par l'ému (non éditables ici).
+    echo '<div class="rbcell rbcell-auto" title="Badges Habbo Club donnés automatiquement par l\'ému (codés en dur). HC1 = HC, HC2 = HC doré."><span class="rk" style="background:#e0a52b">HC</span><div class="rbbadges">' . badge_img('HC1') . badge_img('HC2') . '</div><span class="rbauto">auto · ému</span></div>';
+    echo '<div class="rbcell rbcell-auto" title="Le statut VIP ne donne aucun badge dédié dans cet ému (il sert aux droits et vêtements)."><span class="rk" style="background:#7a3df0">VIP</span><div class="rbbadges"><span class="rbnone">—</span></div><span class="rbauto">aucun badge</span></div>';
+    echo '</div></div></div>';
 
     echo '<div class="panel"><div class="ph"><h3>👤 Badges d\'un joueur</h3><form method="get" class="srch"><input type="hidden" name="p" value="badges"><input name="u" list="dl_pseudos" autocomplete="off" value="' . h($u) . '" placeholder="Nom du joueur..."><button class="mini">Voir</button></form></div>';
     if ($u !== '') {
@@ -5764,6 +6092,7 @@ function page_staff(): void {
     $sec = preg_replace('/[^a-z]/', '', (string)($_GET['sec'] ?? 'equipe'));
     if (!in_array($sec, ['equipe', 'droits', 'journal'], true)) $sec = 'equipe';
     page_title('👮 Gestion du personnel', 'Grades de l\'équipe, droits de modération et mode invisible — pilotables sans toucher au code');
+    community_tabs('staff');
 
     $ranks    = staff_ranks();
     $registry = fuserights_registry();
@@ -6127,6 +6456,7 @@ JS;
 
 function page_ranks(): void {
     page_title('Rangs & permissions', 'Ce que débloque chaque rang dans Kepler');
+    community_tabs('ranks');
     echo '<div class="warn">Rangs <b>1 à 7</b> (5 = Super Hobba, 6 = Modérateur, 7 = Administrateur, le maximum — comme l\'onglet « Accès admin »). Il n\'existe pas de rang « HabboX » séparé dans cet émulateur.</div>';
     echo '<div class="info">✏️ Vue en <b>lecture seule</b>. Pour <b>activer/désactiver</b> un droit par grade, va dans <a href="?p=staff">👮 Gestion du personnel</a>.</div>';
     staff_ensure_table(); staff_seed_if_empty();
@@ -6134,14 +6464,16 @@ function page_ranks(): void {
     try { foreach (db()->query('SELECT fuseright, MIN(`rank`) min_rank FROM rank_fuserights GROUP BY fuseright ORDER BY min_rank, fuseright') as $r) $fr[(int)$r['min_rank']][] = $r['fuseright']; } catch (Throwable $e) {}
     $counts = [];
     foreach (db()->query('SELECT rank,COUNT(*) c FROM users GROUP BY rank') as $r) $counts[(int)$r['rank']] = (int)$r['c'];
+    echo '<div class="rankgrid">';
     foreach (RANKS as $n => $lbl) {
-        echo '<div class="panel"><div class="ph"><h3>' . rank_badge($n) . ' ' . h($lbl) . '</h3><span class="muted" style="margin-left:auto">' . ($counts[$n] ?? 0) . ' joueur(s)</span></div>';
-        echo '<p class="muted sm">Débloque à ce niveau :</p><div class="perms">';
+        echo '<div class="rankcard"><div class="rankcard-h">' . rank_badge($n) . ' <b>' . h($lbl) . '</b><span class="muted sm" style="margin-left:auto">' . ($counts[$n] ?? 0) . ' joueur(s)</span></div>';
+        echo '<div class="muted sm" style="margin-bottom:8px">Débloque à ce niveau :</div><div class="perms">';
         $list = array_values(array_unique($fr[$n] ?? []));
-        if (!$list) echo '<span class="muted">— (hérite des rangs inférieurs)</span>';
+        if (!$list) echo '<span class="muted sm">— (hérite des rangs inférieurs)</span>';
         else foreach ($list as $f) echo '<span class="tag">' . h(fuse_label($f)) . '</span>';
         echo '</div></div>';
     }
+    echo '</div>';
 }
 
 /* === Assistance : conversations joueur ↔ staff (3 colonnes, à vues) ======== */
@@ -8653,8 +8985,15 @@ function fuse_label(string $f): string {
         'fuse_ignore_room_owner' => 'Ignorer les droits du proprio', 'fuse_mod' => 'Modération', 'fuse_moderator_access' => 'Accès outils modérateur',
         'fuse_pick_up_any_furni' => "Ramasser n'importe quel meuble", 'fuse_superban' => 'Superban',
         'fuse_administrator_access' => 'Accès administrateur complet', 'fuse_see_flat_ids' => 'Voir les IDs de salle',
+        'fuse_chat_log' => 'Voir le journal de chat', 'fuse_see_chat_log_link' => 'Lien vers le journal de chat',
+        'fuse_search_users' => 'Rechercher des joueurs', 'fuse_see_all_roomowners' => 'Voir tous les propriétaires',
+        'fuse_cancel_roomevent' => 'Annuler un événement de salle', 'fuse_remove_photos' => 'Retirer les photos',
+        'fuse_buy_credits_fuse_login' => 'Acheter des crédits + se connecter',
     ];
-    return $m[$f] ?? $f;
+    if (isset($m[$f])) return $m[$f];
+    // Repli : embellit un code non traduit (fuse_chat_log -> « Chat log »).
+    $s = trim(str_replace('_', ' ', preg_replace('/^fuse_/', '', $f)));
+    return $s === '' ? $f : ucfirst($s);
 }
 function pager(int $total, int $pg, string $base): void {
     $pages = (int)ceil($total / PER_PAGE); if ($pages <= 1) return;
@@ -8682,7 +9021,7 @@ function page_access(): void {
     echo '<p class="hint" style="font-size:13px">Rang minimum requis pour chaque onglet. <b>5</b> = Super Hobba · <b>6</b> = Modérateur · <b>7</b> = Administrateur. « Accueil » et « Recherche » restent toujours accessibles. Page réservée au rang 7.</p>';
     echo '<form method="post" class="js" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="tabperm_update">';
     $nav = admin_nav();
-    $gicons = ['Site & contenus' => '🌐', 'Joueurs' => '👥', 'Alertes & annonces' => '📢', 'Modération & assistance' => '🛡️', 'Hôtel & appartements' => '🏨', 'Catalogue & économie' => '🛋️', 'Animations' => '🎉', 'Technique' => '⚙️'];
+    $gicons = ['Communauté' => '👥', 'Modération' => '🛡️', 'Hôtel' => '🏨', 'Catalogue' => '🛒', 'Site & contenus' => '📰', 'Système' => '⚙️'];
     foreach (nav_groups() as $gl => $keys) {
         if ($gl === '') continue;
         echo '<div class="panel"><div class="ph"><h3>' . ($gicons[$gl] ?? '📁') . ' ' . h($gl) . '</h3></div><table class="clean"><tr><th>Onglet</th><th style="width:280px">Rang minimum</th></tr>';
@@ -8842,10 +9181,10 @@ function render_header(string $p): void {
     ?><!doctype html><html lang="fr" data-mode="<?= $t[2] ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Habbo · Admin</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet"><style>
-:root{--bg:<?= $t[3] ?>;--panel:<?= $t[4] ?>;--panel2:<?= $t[5] ?>;--sidebar:<?= $t[6] ?>;--line:<?= $t[10] ?>;--line2:<?= $t[11] ?>;--txt:<?= $t[8] ?>;--mut:<?= $t[9] ?>;--acc:<?= $acc ?>;--blue:<?= $acc ?>;--soft:rgba(<?= $rgb ?>,.13);--glow:rgba(<?= $rgb ?>,.32);--green:#12a85a;--red:#e5484d;--font:'Plus Jakarta Sans',system-ui,Segoe UI,Roboto,sans-serif;--mono:'JetBrains Mono',monospace}
-*{box-sizing:border-box}html,body{margin:0}body{font:14px/1.55 var(--font);background:var(--bg);color:var(--txt);display:flex;min-height:100vh}
+:root{--bg:<?= $t[3] ?>;--panel:<?= $t[4] ?>;--panel2:<?= $t[5] ?>;--sidebar:<?= $t[6] ?>;--line:<?= $t[10] ?>;--line2:<?= $t[11] ?>;--txt:<?= $t[8] ?>;--mut:<?= $t[9] ?>;--acc:<?= $acc ?>;--blue:<?= $acc ?>;--topbar1:<?= $t[12] ?>;--topbar2:<?= $t[13] ?>;--soft:rgba(<?= $rgb ?>,.13);--glow:rgba(<?= $rgb ?>,.28);--green:#5EA60E;--red:#D0021B;--font:'Plus Jakarta Sans',system-ui,Segoe UI,Roboto,sans-serif;--mono:'JetBrains Mono',monospace}
+*{box-sizing:border-box}html,body{margin:0}body{font:14px/1.55 var(--font);background:var(--bg);color:var(--txt);min-height:100vh;display:grid;grid-template-columns:238px 1fr;grid-template-rows:auto 1fr;grid-template-areas:"top top" "side main"}
 a{color:inherit}
-.side{width:238px;flex:0 0 238px;background:var(--sidebar);border-right:1px solid var(--line2);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.side{grid-area:side;background:var(--sidebar);border-right:1px solid var(--line2);display:flex;flex-direction:column;position:sticky;top:64px;align-self:start;height:calc(100vh - 64px);overflow-y:auto}
 .side .brand{padding:20px 18px;font-weight:900;color:var(--acc);font-size:17px;letter-spacing:.5px;border-bottom:1px solid var(--line2)}
 .side .brand small{display:block;color:var(--mut);font-weight:600;font-size:11px;letter-spacing:2px;margin-top:2px}
 .side nav{padding:12px 10px;display:flex;flex-direction:column;flex:1;overflow-y:auto;min-height:0}
@@ -8859,14 +9198,16 @@ a{color:inherit}
 .navgrp>.grpitems{display:none}
 .navgrp.open>.grpitems{display:block}
 .navgrp:first-of-type>.grp{border-top:0;margin-top:2px}
+.navgrp.has-cur>.grp{color:var(--acc);opacity:1}.navgrp.has-cur>.grp .car{color:var(--acc)}
 .side nav a:hover{background:var(--panel);color:var(--txt)}
-.side nav a.on{background:var(--blue);color:#fff;box-shadow:0 6px 16px var(--glow)}
+.side nav a.on{background:var(--blue);color:#fff;box-shadow:inset 3px 0 0 #FFCC00,0 6px 16px var(--glow)}
 .side .foot{border-top:1px solid var(--line2);padding:14px 16px;font-size:13px}
-.side .foot .who{color:var(--txt);font-weight:700}.side .foot a{color:var(--mut);text-decoration:none;display:inline-block;margin-top:6px;margin-right:12px}
+.side .foot .who{color:var(--txt);font-weight:700}
+.side .foot .grade{display:inline-block;background:var(--soft);color:var(--acc);font-size:10.5px;font-weight:800;letter-spacing:.3px;border-radius:6px;padding:2px 7px;margin-left:4px;vertical-align:middle;text-transform:uppercase}.side .foot a{color:var(--mut);text-decoration:none;display:inline-block;margin-top:6px;margin-right:12px}
 .side .foot a:hover{color:var(--txt)}
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
 .topbar{height:0}
-.content{padding:24px 28px 92px;max-width:none;width:100%;margin:0}
+.content{grid-area:main;min-width:0;padding:24px 28px 92px;max-width:none;width:100%;margin:0}
 .pagehead h1{font-size:25px;margin:0}.pagehead .sub{color:var(--mut);margin:4px 0 18px}
 .sub{color:var(--mut)}.muted{color:var(--mut)}.sm{font-size:12px}
 h3{font-size:15px;margin:0}h3.sec{margin:22px 0 10px;color:var(--mut);font-size:13px;text-transform:uppercase;letter-spacing:1px}
@@ -8915,7 +9256,7 @@ code{background:var(--bg);padding:2px 7px;border-radius:6px;color:var(--acc);fon
 .stat.blue .ic{color:var(--blue)}.stat.green .ic{color:var(--green)}.stat.gold .ic{color:var(--acc)}.stat.red .ic{color:var(--red)}
 .stat .num{font-size:23px;font-weight:800;line-height:1}.stat .lbl{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.5px;margin-top:3px}
 .cols{display:grid;grid-template-columns:1fr 1fr;grid-gap:16px;gap:16px}@media(max-width:820px){.cols{grid-template-columns:1fr}}
-.panel{background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:16px 18px;margin:12px 0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:16px 18px;margin:12px 0}
 .ph{display:flex;align-items:center;margin-bottom:12px}.ph h3{flex:0 0 auto}.ph .srch{margin-left:auto}
 .lnk{margin-left:auto;color:var(--blue);text-decoration:none;font-size:13px;font-weight:600}
 table.clean{width:100%;border-collapse:collapse}table.clean th{text-align:left;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.5px;padding:8px 10px;border-bottom:1px solid var(--line2)}
@@ -8924,7 +9265,7 @@ table.clean td{padding:9px 10px;border-bottom:1px solid var(--line)}table.clean 
 input,select,button{font:inherit}input,select{background:var(--bg);border:1px solid var(--line2);color:var(--txt);border-radius:9px;padding:8px 10px}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--blue)}
 textarea{background:var(--bg);border:1px solid var(--line2);color:var(--txt);border-radius:9px;padding:8px 10px;font:inherit;resize:vertical;width:100%}
-button{background:var(--blue);color:#fff;border:0;border-radius:9px;padding:9px 15px;cursor:pointer;font-weight:700}button:hover{filter:brightness(1.1)}
+button{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:9px 15px;cursor:pointer;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}button:hover{filter:brightness(1.08)}
 button.ghost,a.ghost{background:transparent;border:1px solid var(--line2);color:var(--mut)}
 button.mini,a.mini{padding:6px 11px;font-size:13px;border-radius:8px}a.lnkbtn{text-decoration:none;display:inline-block}
 button.mini.ok{background:var(--green)}button.mini.warn{background:#c2603a}
@@ -8950,7 +9291,7 @@ button.season:hover{border-color:var(--acc);background:var(--soft)}button.season
 .staff-matrix th:first-child,.staff-matrix td:first-child{text-align:left;width:300px;border-left:0;padding-left:12px}
 .staff-matrix th:not(:first-child),.staff-matrix td:not(:first-child){width:auto}
 .staff-matrix td.col-status{background:var(--soft)}
-.staff-matrix th.col-status{background:color-mix(in srgb,var(--acc) 7%,var(--panel))}
+.staff-matrix th.col-status{background:var(--panel2)}
 .staff-matrix td.col-sep,.staff-matrix th.col-sep{border-left:2px solid var(--line)}
 .sm-ro{color:var(--mut);font-size:15px;line-height:1}
 .staff-matrix thead th{vertical-align:bottom;line-height:1.2;padding:8px 6px;position:sticky;top:0;background:var(--panel);z-index:2}
@@ -8968,7 +9309,7 @@ button.season:hover{border-color:var(--acc);background:var(--soft)}button.season
 .sm-tag.sm-cli{background:#22406a;border:1px solid #2f5da0;color:#cfe0ff}
 .sm-tag.sm-srv{background:#3d2a55;border:1px solid #5b3f80;color:#e2d2f6}
 .sm-tag.sm-club{background:#5a3410;border:1px solid #8a5216;color:#ffd9a8}
-.staff-matrix tr.grp-info td{background:color-mix(in srgb,#e0792b 10%,var(--panel))}
+.staff-matrix tr.grp-info td{background:rgba(224,121,43,.10)}
 .sm-toolbar,.sm-filters,.sm-colops{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
 .sm-inp{padding:8px 12px;border-radius:9px;border:1px solid var(--line2);background:var(--bg);color:var(--txt);font-size:13px}
 #sm-search{flex:1;min-width:220px}
@@ -9065,17 +9406,17 @@ button.bigok{background:var(--green)}button.bigred{background:var(--red)}button.
 .bcell{display:flex;flex-direction:column;align-items:center;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:8px 6px;min-width:58px;cursor:pointer}
 .bcell:hover{border-color:var(--acc)}.bcell span{font-size:10px;color:var(--mut);font-family:var(--mono)}
 .bcell form{margin:0}img.badge{width:40px;height:40px;object-fit:contain}
-.bchip{display:inline-flex;align-items:center;gap:2px;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:3px 6px}
+.bchip{display:inline-flex;align-items:center;background:var(--bg);border:1px solid var(--line2);border-radius:8px;padding:3px 6px}.bchip>*+*{margin-left:2px}
 .bprev{display:inline-flex;align-items:center;gap:3px}img.badge.sm{width:22px;height:22px}
 #toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;z-index:50}
 .toast{background:#12331f;border:1px solid #2c6b3f;color:#c7f5d6;padding:12px 16px;border-radius:11px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.4);animation:sl .25s ease}
 .toast.err{background:#331414;border-color:#6b2c2c;color:#f4c0c0}
 @keyframes sl{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
-@media(max-width:760px){.side{width:64px;flex-basis:64px}.side .brand small,.side nav a span,.side .foot .who,.side .foot a{display:none}.side nav a{justify-content:center}.content{padding:18px}}
+@media(max-width:760px){body{grid-template-columns:64px 1fr}.side nav a span{display:none}.side nav a{justify-content:center}.content{padding:18px}}
 /* --- Cadre commun 2026-10 : pleine largeur + repli barre latérale + barre d'actions collante --- */
 .sbtoggle{background:none;border:0;color:var(--mut);cursor:pointer;font-size:18px;padding:6px 10px;border-radius:9px;line-height:1;margin-right:6px}
 .sbtoggle:hover{background:var(--panel2);color:var(--txt)}
-body.sb-collapsed .side{width:64px;flex:0 0 64px}
+body.sb-collapsed{grid-template-columns:64px 1fr}
 body.sb-collapsed .side .brand small,body.sb-collapsed .side nav a span,body.sb-collapsed .side nav .grp span,body.sb-collapsed .side nav .grp .car,body.sb-collapsed .side .foot .who,body.sb-collapsed .side .foot a{display:none}
 body.sb-collapsed .side nav a{justify-content:center}
 body.sb-collapsed .side nav .grp{justify-content:center;padding-left:0;padding-right:0}
@@ -9112,8 +9453,8 @@ body.sb-collapsed .side nav .grpitems a{padding-left:13px}
 /* --- Raffinements visuels 2026-09 --- */
 .side nav a,button,.stat,.panel,button.season,a.mini,button.mini,a.ghost{transition:background .15s ease,color .15s ease,border-color .15s ease,transform .12s ease,box-shadow .15s ease}
 .side nav a:hover{transform:translateX(2px)}
-.stat{box-shadow:0 1px 2px rgba(0,0,0,.05)}.stat:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(0,0,0,.10)}
-.panel{box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.stat{border-radius:11px;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 1px 2px rgba(20,40,60,.06)}.stat:hover{transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 6px 18px rgba(20,40,60,.12)}
+.panel{box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 1px 2px rgba(20,40,60,.06)}
 .pagehead h1{font-weight:800;letter-spacing:-.4px}
 .ph h3{font-weight:800}
 table.clean tr:hover td{transition:background .1s ease}
@@ -9157,10 +9498,27 @@ input[type=checkbox]{margin-top:0;margin-right:6px}
 .tb-status.alert{color:#e5484d;border-color:#e5484d;animation:cfhPulse 1.1s ease-in-out infinite}
 .tb-status.alert #cfhBadge{animation:cfhBadgePop .9s ease-in-out infinite}
 @media(max-width:760px){.topbar{padding:10px 16px}.tb-crumb{display:none}}
+.tb-user{position:relative;margin-left:4px;flex:0 0 auto}
+.tb-who{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:5px 10px;cursor:pointer;color:var(--txt);font-weight:700;font-size:12.5px;white-space:nowrap;user-select:none}
+.tb-who:hover{border-color:var(--acc)}
+.tb-who .av{width:26px;height:26px;border-radius:50%;background:var(--soft);display:grid;place-items:center;font-size:14px}
+.tb-who .nm{font-weight:800}
+.tb-who .rk{font-size:9.5px;background:#FFCC00;color:#4A3500;font-weight:800;border-radius:5px;padding:2px 6px;text-transform:uppercase;letter-spacing:.2px}
+.tb-who .car{opacity:.7}
+.tb-usermenu{position:absolute;top:calc(100% + 8px);right:0;z-index:45;min-width:234px;background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 14px 34px rgba(20,30,50,.18);padding:6px;display:none;flex-direction:column}
+.tb-usermenu.open{display:flex}
+.tb-usermenu a,.tb-usermenu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:0;box-shadow:none;font:700 12.5px var(--font);color:var(--txt);padding:9px 11px;border-radius:8px;cursor:pointer;text-decoration:none}
+.tb-usermenu a:hover,.tb-usermenu button:hover{background:var(--panel2);filter:none}
+.tb-usermenu .sep{height:1px;background:var(--line2);margin:4px 2px}
+.tb-usermenu .danger{color:var(--red)}
+.um-theme{display:none;flex-direction:column;gap:2px;padding:2px 2px 6px 24px}
+.um-theme.open{display:flex}
+.um-theme button{font-weight:600;font-size:12px;padding:7px 9px}
+@media(max-width:760px){.tb-who .nm,.tb-who .rk{display:none}}
 /* Sous-onglets de section (style Cadurix) */
 .subtabs{display:flex;flex-wrap:wrap;margin:0 0 20px;padding-bottom:14px;border-bottom:1px solid var(--line2)}
 .subtabs>a{margin:0 8px 8px 0;padding:8px 15px;border-radius:10px;background:var(--panel);border:1px solid var(--line2);color:var(--mut);font-weight:700;font-size:12.5px;text-decoration:none;white-space:nowrap}
-.subtabs>a:hover{color:var(--text);border-color:var(--acc)}
+.subtabs>a:hover{color:var(--txt);border-color:var(--acc)}
 .subtabs>a.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .subtabs .nbadge{display:inline-block;background:#e5484d;color:#fff;font-size:10.5px;font-weight:800;min-width:16px;text-align:center;padding:1px 5px;border-radius:9px;margin-left:2px}
 .side nav a .sidebadge{margin-left:auto;background:#e5484d;color:#fff;font-size:10.5px;font-weight:800;min-width:18px;text-align:center;padding:1px 6px;border-radius:9px}
@@ -9180,37 +9538,217 @@ input[type=checkbox]{margin-top:0;margin-right:6px}
 .qa .qabtn span{margin-left:10px}
 .qa .qabtn:hover{border-color:var(--acc);color:var(--acc)}
 .logbox{max-height:230px;overflow:auto;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;font:12px/1.5 var(--mono);color:var(--mut);white-space:pre-wrap;word-break:break-word;margin:0}
+/* ===================== Charte Habbo 2007-2009 : barre du haut bleue pleine largeur ===================== */
+.topbar{grid-area:top;position:sticky;top:0;z-index:30;height:auto;min-height:64px;flex-wrap:nowrap;padding:0 18px;color:#fff;background:linear-gradient(180deg,var(--topbar1),var(--topbar2));border-bottom:2px solid rgba(0,0,0,.28);box-shadow:inset 0 2px 0 rgba(255,255,255,.12)}
+.topbar>*+*{margin-left:12px}
+.tb-logo{display:flex;align-items:center;flex:0 0 auto;margin-right:2px}
+.tb-logo img{height:48px;width:auto;display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.35))}
+.sbtoggle{flex:0 0 auto;width:34px;height:34px;margin-right:0;border-radius:8px;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);font-size:15px}
+.sbtoggle:hover{background:rgba(255,255,255,.26);color:#fff}
+.tb-crumb{color:#D7E6FA}.tb-crumb b{color:#fff}.tb-sec{opacity:.9}.tb-sep{color:#9Fc0ea}
+.tb-search{margin:0 auto 0 4px;flex:1;min-width:0;max-width:380px;background:rgba(255,255,255,.95);border:1px solid rgba(255,255,255,.5);border-radius:20px;padding:0 6px 0 4px}
+.tb-search input{flex:1;min-width:0;background:none;border:0;border-radius:0;padding:7px 10px;font-size:12.5px;color:var(--txt)}
+.tb-search button{border:0;background:none;color:var(--topbar2);padding:4px 8px;font-size:16px;line-height:1;border-radius:50%;cursor:pointer}
+.tb-search button:hover{background:rgba(0,59,142,.1);filter:none}
+.tb-status{color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:20px;padding:6px 12px;font-size:11.5px;font-weight:700;gap:0}
+.tb-status:hover{background:rgba(255,255,255,.24)}
+/* Alertes : pastille DORÉE au repos (comme la maquette), rouge quand des appels arrivent */
+#cfhAlertBtn{background:linear-gradient(180deg,#FFD83B,#F1B400);border:1px solid #C98F00;color:#4A3500;box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+#cfhAlertBtn:hover{filter:brightness(1.05);background:linear-gradient(180deg,#FFD83B,#F1B400)}
+.tb-status.up{color:#eafff0}.tb-status.up .dot{background:#64D96A;box-shadow:0 0 0 3px rgba(100,217,106,.3)}
+.tb-status.down{color:#ffe0e0}.tb-status.down .dot{background:#ff8f8f}
+.tb-who{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.26);color:#fff;border-radius:22px;padding:4px 8px 4px 13px;gap:0;font-size:11.5px}
+.tb-who>*+*{margin-left:9px}
+.tb-who:hover{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.42)}
+.tb-who .nm{font-size:11.5px;font-weight:800}
+.tb-who .av{background:#fff}.tb-who .rk{background:#FFCC00;color:#4A3500;font-size:9.5px;padding:2px 7px;border-radius:10px}
+@media(max-width:760px){.tb-logo img{height:32px}}
+/* ===== Menu latéral façon maquette : groupes toujours dépliés ===== */
+.side{display:block;padding:14px 0 26px}
+.side .grp{margin:9px 0}
+.side .grp-h{display:flex;align-items:center;gap:0;padding:6px 18px 7px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);cursor:pointer;user-select:none}
+.side .grp-h:hover{color:var(--acc)}
+.side .grp-h .i{font-size:14px;width:18px;margin-right:9px;text-align:center}
+.side .grp-h .gl{flex:1;min-width:0}
+.side .grp-h .car{margin-left:auto;font-size:10px;opacity:.55;transition:transform .15s}
+.side .grp.collapsed .grp-h .car{transform:rotate(-90deg)}
+.side .grp.collapsed .nav-i{display:none}
+.side .nav-i{position:relative;display:flex;align-items:center;gap:0;padding:7px 18px;font-size:12px;font-weight:700;color:var(--txt);text-decoration:none;border-left:3px solid transparent}
+.side .nav-i:hover{background:var(--panel)}
+.side .nav-i.on{background:var(--panel);color:var(--acc);border-left-color:#FFCC00;box-shadow:inset 0 0 0 1px var(--line2)}
+.side .nav-i .ic{width:18px;flex:0 0 18px;margin-right:9px;text-align:center;font-size:14px}
+.side .nav-i .label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .nav-i .bdg{min-width:18px;height:17px;margin-left:9px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:9.5px;font-weight:800;display:grid;place-items:center}
+body.sb-collapsed .side .grp-h .gl,body.sb-collapsed .side .nav-i .label{display:none}
+body.sb-collapsed .side .grp-h{justify-content:center;padding:10px 0 4px}
+body.sb-collapsed .side .nav-i{justify-content:center;padding:8px 0;gap:0}
+body.sb-collapsed .side .grp-h .i,body.sb-collapsed .side .nav-i .ic{margin-right:0}
+body.sb-collapsed .side .nav-i .bdg{position:absolute;top:3px;right:9px;min-width:8px;width:8px;height:8px;padding:0;font-size:0;border-radius:50%}
+/* ===== Zone centrale façon maquette : panneaux à bandeau dégradé, boutons Habbo, tables, titres ===== */
+.pagehead h1,.page-h h1{color:var(--acc)}
+.panel>.ph:first-child{margin:-16px -18px 14px;padding:9px 14px;background:linear-gradient(180deg,var(--panel2),var(--sidebar));border-bottom:1px solid var(--line);border-radius:11px 11px 0 0}
+.panel>.ph:first-child h3{color:var(--acc);font-size:13px}
+button{background:linear-gradient(180deg,var(--topbar1),var(--acc));border:1px solid var(--topbar2)}
+button:hover{filter:brightness(1.08)}
+button.ghost,a.ghost{background:transparent;border:1px solid var(--line2)}
+button.mini.ok{background:var(--green);border-color:var(--green)}button.mini.warn{background:#c2603a;border-color:#a94e2d}
+button.bigok{background:var(--green);border-color:var(--green)}button.bigred{background:var(--red);border-color:var(--red)}button.bigwarn{background:#e0792b;border-color:#c2651f}
+table.clean th{background:var(--panel2);color:var(--acc)}
+/* Fil d'Ariane sous la barre (comme la maquette) */
+.breadcrumb{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:var(--mut);margin-bottom:12px}
+.breadcrumb a{color:var(--acc);text-decoration:none}.breadcrumb a:hover{text-decoration:underline}.breadcrumb b{color:var(--txt)}
+/* Bouton Alertes : pastille rouge pleine quand des appels sont en attente */
+@keyframes alertPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,255,255,.5)}50%{box-shadow:0 0 0 6px rgba(255,255,255,0)}}
+#cfhAlertBtn.alert{background:var(--red);color:#fff;border-color:#fff;animation:alertPulse 1.2s ease-in-out infinite}
+#cfhAlertBtn.alert #cfhBadge{background:#fff !important;color:var(--red) !important}
+/* ===== Tableau de bord — rendu identique à la maquette (scopé .dash) ===== */
+.dash .page-h{display:flex;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}
+.dash .page-h>*+*{margin-left:12px}
+.dash .page-h h1{margin:0;font-size:21px;color:var(--acc);letter-spacing:-.3px}
+.dash .page-h p{margin:0;color:var(--mut);font-size:11.5px;font-weight:600}
+.dash .page-h .sp{margin-left:auto}
+.dash .btn{display:inline-flex;align-items:center;gap:6px;font:700 12px var(--font);cursor:pointer;border-radius:7px;padding:7px 13px;border:1px solid var(--line);background:#fff;color:var(--txt);text-decoration:none;box-shadow:0 1px 0 rgba(0,0,0,.04)}
+.dash .btn:hover{border-color:var(--acc)}
+.dash .btn--primary{background:linear-gradient(180deg,var(--topbar1),var(--acc));border-color:var(--topbar2);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.3) inset,0 2px 4px rgba(3,42,102,.25)}
+.dash .btn--primary:hover{filter:brightness(1.07)}
+.dash .btn--gold{background:linear-gradient(180deg,#FFD83B,#F1B400);border-color:#C98F00;color:#4A3500;box-shadow:0 1px 0 rgba(255,255,255,.5) inset}
+.dash .btn--danger{background:linear-gradient(180deg,#E4414F,var(--red));border-color:#A50016;color:#fff}
+.dash .btn--ghost{background:#fff;color:var(--topbar1)}
+.dash .btn.sm{padding:4px 9px;font-size:11px;border-radius:6px}
+.dash .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+.dash .kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:11px 13px;display:flex;align-items:center;text-decoration:none;box-shadow:0 1px 3px rgba(20,40,60,.06);cursor:pointer;transition:transform .1s,box-shadow .1s,border-color .1s}
+.dash .kpi:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(20,40,60,.14);border-color:var(--acc)}
+.dash .kpi .ic{width:40px;height:40px;margin-right:11px;border-radius:9px;display:grid;place-items:center;font-size:20px;background:var(--panel2);border:1px solid var(--line2)}
+.dash .kpi .tx b{display:block;font-size:22px;line-height:1;color:var(--acc);font-variant-numeric:tabular-nums}
+.dash .kpi .tx span{font-size:10.5px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.4px}
+.dash .kpi.green .ic{background:#EAF4D8}.dash .kpi.green .tx b{color:#46770B}
+.dash .kpi.red .ic{background:#FCE4E6}.dash .kpi.red .tx b{color:var(--red)}
+.dash .kpi.gold .ic{background:#FFF3CC}.dash .kpi.gold .tx b{color:#9A7200}
+.dash .cols{display:grid;grid-template-columns:1.6fr 1fr;gap:14px}
+.dash .cols .grid{display:grid;grid-template-columns:1fr;gap:14px}
+.dash .panel{padding:0;overflow:hidden;border-radius:8px}
+.dash .panel>.ph{margin:0;display:flex;align-items:center;padding:8px 12px;border-radius:0;background:linear-gradient(180deg,var(--panel2),var(--line2));border-bottom:1px solid var(--line)}
+.dash .panel>.ph h3{margin:0 8px 0 0;font-size:12.5px;color:var(--acc)}
+.dash .panel>.ph .sp{margin-left:auto}
+.dash .panel>.ph a{font-size:11px;font-weight:700;color:var(--topbar1)}
+.dash .panel>.bd{padding:12px}
+.dash table.clean{width:100%;border-collapse:collapse;font-size:11.5px}
+.dash table.clean th{font-size:10px;padding:7px 10px}
+.dash table.clean td{padding:7px 10px}
+.dash table.clean a{color:var(--topbar1);text-decoration:none}
+.dash .todo{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.dash .todo li{list-style:none;display:flex;align-items:center;padding:9px 11px;border-radius:7px;border:1px solid var(--line2);background:#FAFCFE}
+.dash .todo li+li{margin-top:8px}
+.dash .todo li>*+*{margin-left:11px}
+.dash .todo .chip{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;padding:3px 8px;border-radius:11px;white-space:nowrap}
+.dash .chip.red{background:#FCE4E6;color:var(--red)}
+.dash .chip.gold{background:#FFF3CC;color:#9A7200}
+.dash .chip.blue{background:var(--panel2);color:var(--topbar1)}
+.dash .todo .lbl{flex:1;min-width:0;font-weight:700;font-size:11.5px;color:var(--txt)}
+.dash .todo .lbl small{display:block;font-weight:600;color:var(--mut);font-size:10.5px}
+.dash .hint{font-size:10.5px;color:var(--mut);font-weight:600;display:inline-flex;align-items:center}
+.dash .on-dot{width:8px;height:8px;margin-right:5px;border-radius:50%;background:var(--green);display:inline-block}
+.dash .field{display:flex;flex-direction:column;margin-bottom:9px}
+.dash .field>*+*{margin-top:4px}
+.dash .field label{font-size:10.5px;font-weight:800;color:var(--mut);text-transform:uppercase;letter-spacing:.3px}
+.dash .field input,.dash .field select{font:12px var(--font);padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--txt)}
+.dash .field input:focus,.dash .field select:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(46,108,181,.15)}
+.dash .qa{display:flex;flex-direction:column}
+.dash .qa>*+*{margin-top:7px}
+.dash .qa .btn{justify-content:flex-start;width:100%}
+.dash .empty{color:var(--mut);font-size:12px}
+@media(max-width:900px){.dash .cols{grid-template-columns:1fr}.dash .kpis{grid-template-columns:repeat(2,1fr)}}
+/* ===== Charte Habbo appliquée à TOUTE l'admin (composants communs) ===== */
+.pagehead h1{font-size:21px;letter-spacing:-.3px}
+.pagehead .sub{font-size:11.5px;font-weight:600;margin:3px 0 16px}
+.panel{border-radius:9px}
+.stat{border-radius:9px;box-shadow:0 1px 3px rgba(20,40,60,.06)}
+.stat .ic{border-radius:9px;background:var(--panel2);border:1px solid var(--line2);color:var(--acc)}
+.stat .num{color:var(--acc)}
+.stat.green .num{color:#46770B}.stat.red .num{color:var(--red)}.stat.gold .num{color:#9A7200}
+input,select,textarea{background:var(--panel);border-color:var(--line);border-radius:7px}
+input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--soft)}
+.rk{border-radius:10px}
+.lnk{color:var(--topbar1)}
+.side .nav-i.grp-solo{font-weight:800;color:var(--txt)}
+.side .nav-i.grp-solo .ic{font-size:15px}
+.side .grp.collapsed .nav-i.grp-solo{display:flex}
+/* ===== Communauté : grilles de cartes (Badges par rang, Rangs & grades) ===== */
+.perms{display:flex;flex-wrap:wrap}.perms .tag{margin:0 7px 7px 0}
+.rbgrid{display:flex;flex-wrap:wrap;margin-top:4px}
+.rbcard{flex:0 1 190px;border:1px solid var(--line2);border-radius:9px;padding:11px 13px;background:var(--panel2);margin:0 12px 12px 0}
+.rbcard .rbhead{margin-bottom:9px}
+.rbwrap{display:flex;flex-wrap:wrap;align-items:flex-start;margin-top:8px}
+.rbadd{flex:0 0 auto;margin:0 22px 10px 0;padding:0 22px 0 0;border-right:1px solid var(--line2);min-height:94px}
+.rbrow{flex:1 1 300px;display:flex;flex-wrap:wrap}
+.rbcell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;width:130px;min-height:94px;border:1px solid var(--line2);border-radius:11px;padding:11px 8px 10px;margin:0 10px 10px 0;background:var(--panel2);text-align:center}
+.rbcell>*+*{margin-top:9px}
+.rbbadges{display:flex;flex-wrap:wrap;justify-content:center;align-items:center}.rbbadges>*{margin:3px}
+.rbcell .rbnone{opacity:.4;font-size:16px;line-height:28px}
+.rbcell-auto{border-style:dashed;background:var(--panel)}.rbauto{font-size:10px;color:var(--mut)}
+.rankgrid{display:flex;flex-wrap:wrap}
+.rankcard{flex:1 1 240px;max-width:360px;margin:0 14px 14px 0;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:13px 15px;box-shadow:0 1px 3px rgba(20,40,60,.06)}
+.rankcard .rankcard-h{display:flex;align-items:center;margin-bottom:9px;font-size:13.5px}
+.rankcard .rankcard-h>*+*{margin-left:8px}
+/* ===== Responsive : s'adapte à la largeur de la fenêtre (Chrome / Basilisk) ===== */
+.content{max-width:100%}
+.panel{max-width:100%}
+.subtabs{overflow-x:auto;-webkit-overflow-scrolling:touch}
+@media(max-width:1100px){.content{padding:18px 18px 72px}}
+@media(max-width:820px){
+  .cols{grid-template-columns:1fr}
+  .grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+  .row{gap:8px}
+  .row>label{flex:1 1 160px;min-width:0}
+  .row>label input,.row>label select{max-width:100%}
+}
+@media(max-width:560px){
+  .content{padding:14px 14px 60px}
+  .row>label{flex:1 1 100%}
+}
 </style></head><body>
-<aside class="side"><div class="brand"><img src="/c_images/WebLogos/habbo_logo_nourl.gif" alt="Habbo" style="width:100%;max-width:180px;height:auto;display:block;margin:0 auto 4px;image-rendering:-moz-crisp-edges;image-rendering:crisp-edges;image-rendering:pixelated"><small>ADMINISTRATION</small></div><nav><?php
-    $gicons = ['Site & contenus' => '🌐', 'Joueurs' => '👥', 'Alertes & annonces' => '📢', 'Modération & assistance' => '🛡️', 'Hôtel & appartements' => '🏨', 'Catalogue & économie' => '🛋️', 'Animations' => '🎉', 'Technique' => '⚙️'];
+<aside class="side"><?php
+    // Menu « charte Habbo » : groupes toujours dépliés (en-tête + items), comme la maquette.
+    $gicons = ['' => '🏠', 'Communauté' => '👥', 'Modération' => '🛡️', 'Hôtel' => '🏨', 'Catalogue' => '🛒', 'Site & contenus' => '📰', 'Système' => '⚙️'];
+    // Ordre identique à la maquette : on garde l'ordre défini dans nav_groups() (pas de tri).
+    // Groupes « fusionnés » : affichés comme UNE seule entrée (les sous-pages
+    // sont atteintes par la barre d'onglets en haut de la page). Clé = libellé
+    // du groupe, valeur = page ouverte par défaut.
+    $mergedGroups = ['Communauté' => 'users'];
     foreach (nav_groups() as $grpLabel => $keys) {
-        $visible = array_filter($keys, fn($k) => isset($nav[$k]) && tab_allowed($k));
+        $visible = array_values(array_filter($keys, fn($k) => isset($nav[$k]) && tab_allowed($k)));
         if (!$visible) continue;
-        if ($grpLabel === '') {
-            foreach ($visible as $k) { [$ic, $lbl] = $nav[$k]; echo '<a class="' . ($p === $k ? 'on' : '') . '" href="?p=' . $k . '"><span class="i">' . $ic . '</span><span>' . h($lbl) . '</span></a>'; }
+        $label = $grpLabel === '' ? 'Accueil' : $grpLabel;
+        echo '<div class="grp" data-g="' . h($label) . '">';
+        if (isset($mergedGroups[$grpLabel])) {
+            // Une seule entrée pour tout le groupe (active si on est sur l'une de ses pages).
+            $dest = in_array($mergedGroups[$grpLabel], $visible, true) ? $mergedGroups[$grpLabel] : $visible[0];
+            $on = in_array($p, $keys, true);
+            echo '<a class="nav-i grp-solo' . ($on ? ' on' : '') . '" href="?p=' . $dest . '"><span class="ic">' . ($gicons[$grpLabel] ?? '📁') . '</span><span class="label">' . h($label) . '</span></a>';
+            echo '</div>';
             continue;
         }
-        $cur = in_array($p, $visible, true);
-        $gb = in_array('messages', $keys, true) ? messages_badge() : 0;
-        echo '<div class="navgrp' . ($cur ? ' open' : '') . '"' . ($cur ? ' data-cur="1"' : '') . ' data-g="' . h($grpLabel) . '">';
-        echo '<button type="button" class="grp" onclick="toggleGrp(this)"><span class="i">' . ($gicons[$grpLabel] ?? '📁') . '</span><span>' . h($grpLabel) . '</span>' . ($gb > 0 ? '<span class="sidebadge">' . $gb . '</span>' : '') . '<span class="car">▸</span></button>';
-        echo '<div class="grpitems">';
-        foreach ($visible as $k) { [$ic, $lbl] = $nav[$k]; $tb = ($k === 'messages') ? messages_badge() : 0; echo '<a class="' . ($p === $k ? 'on' : '') . '" href="?p=' . $k . '"><span class="i">' . $ic . '</span><span>' . h($lbl) . '</span>' . ($tb > 0 ? '<span class="sidebadge">' . $tb . '</span>' : '') . '</a>'; }
-        echo '</div></div>';
+        echo '<div class="grp-h" onclick="toggleGrpH(this)"><span class="i">' . ($gicons[$grpLabel] ?? '📁') . '</span><span class="gl">' . h($label) . '</span><span class="car">▾</span></div>';
+        foreach ($visible as $k) {
+            [$ic, $lbl] = $nav[$k];
+            $tb = ($k === 'messages') ? messages_badge() : 0;
+            echo '<a class="nav-i' . ($p === $k ? ' on' : '') . '" href="?p=' . $k . '"><span class="ic">' . $ic . '</span><span class="label">' . h($lbl) . '</span>' . ($tb > 0 ? '<span class="bdg">' . $tb . '</span>' : '') . '</a>';
+        }
+        echo '</div>';
     }
-    ?></nav><div class="foot">
-    <label class="thsel">🎨 Thème<select onchange="setTheme(this.value)"><?php foreach (THEMES as $k => $tt) echo '<option value="' . $k . '"' . ($k === $tk ? ' selected' : '') . '>' . $tt[1] . ' ' . h($tt[0]) . '</option>'; ?></select></label>
-    <div class="who">👤 <?= h($_SESSION['admin']['username']) ?></div><a href="/" target="_blank">▶️ Jeu</a><a href="?p=logout">Déconnexion</a></div></aside>
-<div class="main"><?php
+    ?></aside>
+<?php
     $secLabel = ''; foreach (nav_groups() as $gl => $keys) { if ($gl !== '' && in_array($p, $keys, true)) { $secLabel = $gl; break; } }
     $pageLabel = isset($nav[$p]) ? $nav[$p][1] : 'Tableau de bord';
+    if ($p === 'dashboard') $pageLabel = 'Tableau de bord';
     $emuUp = emu_running();
     $sq = ($p === 'search') ? h(trim($_GET['q'] ?? '')) : '';
 ?><header class="topbar">
   <button type="button" class="sbtoggle" onclick="toggleSidebar()" title="Replier / déplier le menu" aria-label="Replier le menu">☰</button>
-  <div class="tb-crumb"><?php if ($secLabel !== '') echo '<span class="tb-sec">' . h($secLabel) . '</span><span class="tb-sep">›</span>'; ?><b><?= h($pageLabel) ?></b></div>
+  <a class="tb-logo" href="?p=dashboard" title="Tableau de bord"><img src="/c_images/WebLogos/habbo_logo_nourl.gif" alt="Habbo"></a>
   <form class="tb-search" method="get" action="?"><input type="hidden" name="p" value="search"><input name="q" placeholder="Rechercher un joueur, un mobi, une salle…" value="<?= $sq ?>"><button type="submit" title="Rechercher">🔍</button></form>
-  <?php if (tab_allowed('alerts')) { $cfhN = cfh_pending_count(); ?><a id="cfhAlertBtn" class="tb-status<?= $cfhN > 0 ? ' alert' : '' ?>" href="?p=alerts&sec=cfh" title="Alertes &amp; annonces — appels à l'aide des joueurs" style="margin-right:10px">📢 Alertes<span id="cfhBadge" style="background:#e5484d;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:800;margin-left:5px;<?= $cfhN > 0 ? '' : 'display:none' ?>"><?= (int)$cfhN ?></span></a>
+  <a class="tb-status <?= $emuUp ? 'up' : 'down' ?>" href="?p=server" title="État de l'émulateur — ouvrir la page Serveur"><span class="dot"></span><?= $emuUp ? 'Ému en ligne' : 'Ému arrêté' ?></a>
+  <?php if (tab_allowed('alerts')) { $cfhN = cfh_pending_count(); ?><a id="cfhAlertBtn" class="tb-status<?= $cfhN > 0 ? ' alert' : '' ?>" href="?p=alerts&sec=cfh" title="Appels à l'aide reçus — clique pour les traiter" style="margin-right:10px">🆘 Alertes<span id="cfhBadge" style="background:#e5484d;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:800;margin-left:5px;<?= $cfhN > 0 ? '' : 'display:none' ?>"><?= (int)$cfhN ?></span></a>
   <script>(function(){
     var baseTitle=document.title, prev=<?= (int)$cfhN ?>, flashTimer=null, flashOn=false;
     function beep(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var a=new C(),o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=880;o.connect(g);g.connect(a.destination);g.gain.setValueAtTime(0.0001,a.currentTime);g.gain.exponentialRampToValueAtTime(0.25,a.currentTime+0.02);g.gain.exponentialRampToValueAtTime(0.0001,a.currentTime+0.5);o.start();o.stop(a.currentTime+0.55);setTimeout(function(){try{a.close();}catch(e){}},900);}catch(e){}}
@@ -9228,7 +9766,8 @@ input[type=checkbox]{margin-top:0;margin-right:6px}
       prev=n;setTitle(n+conv);
     }).catch(function(){});}
     setInterval(tick,3000);tick();
-  })();</script><?php } ?>
+  })();</script>
+  <a class="tb-status" href="?p=alerts&sec=send" title="Envoyer une annonce à tous les joueurs connectés" style="margin-right:10px">📣 Annonce hôtel</a><?php } ?>
   <?php if (tab_allowed('journal')) {
       $dlock = false; try { $dlock = (bool) db()->query("SELECT COUNT(*) FROM security_lockdown WHERE actif=1")->fetchColumn(); } catch (Throwable $e) {}
       $dje = 0; try { $dje = diag_js_errors_recent(15); } catch (Throwable $e) {}
@@ -9242,12 +9781,34 @@ input[type=checkbox]{margin-top:0;margin-right:6px}
     }).catch(function(){});}
     setInterval(dtick,10000);dtick();
   })();</script><?php } ?>
-  <a class="tb-status <?= $emuUp ? 'up' : 'down' ?>" href="?p=server" title="État de l'émulateur — ouvrir la page Serveur"><span class="dot"></span><?= $emuUp ? 'En marche' : 'Arrêté' ?></a>
+  <?php
+    $myId = (int)($_SESSION['admin']['id'] ?? 0);
+    $myName = (string)($_SESSION['admin']['username'] ?? '');
+    $myr = my_rank(); $myGrade = isset(RANKS[$myr]) ? trim((string)preg_replace('/^\d+\s*·\s*/u', '', RANKS[$myr])) : ('Rang ' . $myr);
+  ?>
+  <div class="tb-user" id="tbUserWrap">
+    <div class="tb-who" onclick="toggleUser(event)" title="Mon compte">
+      <span class="av">👤</span><span class="nm"><?= h($myName) ?></span><span class="rk"><?= h($myGrade) ?></span><span class="car">▾</span>
+    </div>
+    <div class="tb-usermenu" id="tbUserMenu">
+      <a href="?p=user&id=<?= $myId ?>">👤 Personnaliser le compte</a>
+      <a href="?p=user&id=<?= $myId ?>">🔑 Changer le mot de passe</a>
+      <button type="button" onclick="toggleUserTheme(event)">🎨 Changer le thème <span style="margin-left:auto;opacity:.7">▾</span></button>
+      <div class="um-theme" id="tbUmTheme">
+        <?php foreach (THEMES as $k => $tt) echo '<button type="button" onclick="setTheme(\'' . $k . '\')"' . ($k === $tk ? ' style="color:var(--acc)"' : '') . '>' . $tt[1] . ' ' . h($tt[0]) . '</button>'; ?>
+      </div>
+      <a href="/" target="_blank">▶️ Ouvrir le jeu</a>
+      <div class="sep"></div>
+      <a href="?p=logout" class="danger">🚪 Déconnexion</a>
+    </div>
+  </div>
 </header><div class="content"><?php
+    echo '<div class="breadcrumb"><a href="?p=dashboard">🏠 Accueil</a>' . ($secLabel !== '' ? ' <span>›</span> <span>' . h($secLabel) . '</span>' : '') . ' <span>›</span> <b>' . h($pageLabel) . '</b></div>';
     // Plus de barre d'onglets horizontale pour le groupe courant : ses onglets sont
     // désormais dans le menu latéral (groupe dépliable). Les sous-sections propres à
     // une page (Gestion du Site « sec= », Homes…) gardent leur propre sous-navigation.
     if ($flash) echo '<script>window.__flash=' . json_encode($flash) . ';</script>';
+    echo '<script>window.__csrf=' . json_encode(csrf()) . ';</script>';
     // Liste d'autocomplétion des pseudos, disponible pour tous les champs (list="dl_pseudos")
     echo pseudo_datalist();
 }
@@ -9258,14 +9819,21 @@ function pseudo_datalist(): string {
     catch (Throwable $e) { return ''; }
 }
 function render_footer(): void { ?>
-</div></div><div id="toasts"></div>
+</div><div id="toasts"></div>
 <script>
 function toast(msg,ok){var t=document.createElement('div');t.className='toast'+(ok===false?' err':'');t.textContent=msg;document.getElementById('toasts').appendChild(t);setTimeout(function(){t.style.transition='opacity .4s';t.style.opacity='0';setTimeout(function(){t.remove()},400)},3200);}
 function tgl(id){var e=document.getElementById(id);if(e)e.style.display=e.style.display==='none'?'table-row':'none';}
-function setTheme(v){document.cookie='r14theme='+v+';path=/;max-age=31536000';location.reload();}
+function setTheme(v){document.cookie='r14theme='+v+';path=/;max-age=31536000';/* applique tout de suite côté navigateur, puis mémorise pour CE compte */var done=function(){location.reload();};try{var fd=new FormData();fd.append('theme',v);fd.append('csrf',window.__csrf||'');fetch('?settheme=1',{method:'POST',body:fd,headers:{'X-Requested-With':'fetch'}}).then(done).catch(done);}catch(e){done();}}
 function pickBadge(c){var e=document.getElementById('badgecode');if(e){e.value=c;e.scrollIntoView({block:'center'});e.focus();toast('Badge '+c+' sélectionné',true);}}
 /* Menu latéral en accordéon : ouvrir une catégorie referme les autres (au chargement, seule la catégorie de la page courante reste ouverte, rendue côté serveur). */
 function toggleGrp(btn){var g=btn.parentNode;var open=!g.classList.contains('open');var l=document.querySelectorAll('.navgrp');for(var i=0;i<l.length;i++)l[i].classList.remove('open');if(open)g.classList.add('open');}
+/* Menu de compte « Orms ▾ » dans la barre du haut */
+/* Menu latéral : replier/déplier un groupe (état mémorisé par navigateur) */
+function toggleGrpH(h){var g=h.parentNode;g.classList.toggle('collapsed');try{var s=JSON.parse(localStorage.getItem('r14grp')||'{}');s[g.getAttribute('data-g')]=g.classList.contains('collapsed')?1:0;localStorage.setItem('r14grp',JSON.stringify(s));}catch(e){}}
+(function(){try{var s=JSON.parse(localStorage.getItem('r14grp')||'{}');var l=document.querySelectorAll('.side .grp');for(var i=0;i<l.length;i++){if(s[l[i].getAttribute('data-g')])l[i].classList.add('collapsed');}}catch(e){}})();
+function toggleUser(e){e.stopPropagation();var m=document.getElementById('tbUserMenu');if(m)m.classList.toggle('open');var t=document.getElementById('tbUmTheme');if(t&&!m.classList.contains('open'))t.classList.remove('open');}
+function toggleUserTheme(e){e.stopPropagation();var t=document.getElementById('tbUmTheme');if(t)t.classList.toggle('open');}
+document.addEventListener('click',function(e){var w=document.getElementById('tbUserWrap');if(w&&!w.contains(e.target)){var m=document.getElementById('tbUserMenu');if(m)m.classList.remove('open');var t=document.getElementById('tbUmTheme');if(t)t.classList.remove('open');}});
 /* Pagination : rester à la même hauteur après « Précédent / Suivant » (on ne remonte plus en haut). */
 (function(){var cp=(new URLSearchParams(location.search)).get('p')||'';try{var s=JSON.parse(sessionStorage.getItem('r14pg')||'null');if(s&&s.p===cp){window.scrollTo(0,s.y||0);}sessionStorage.removeItem('r14pg');}catch(e){}document.addEventListener('click',function(ev){var a=ev.target.closest?ev.target.closest('a[href*="pg="]'):null;if(!a)return;try{sessionStorage.setItem('r14pg',JSON.stringify({p:cp,y:window.scrollY||window.pageYOffset||0}));}catch(e){}});})();
 function toggleSidebar(){var c=document.body.classList.toggle('sb-collapsed');try{localStorage.setItem('r14sb',c?'1':'0');}catch(e){}}
