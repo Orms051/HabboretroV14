@@ -755,7 +755,7 @@ if ($p === 'register') {
     box_close();
     echo '</div></div></div>';
     echo '<div class="sidecol">';
-    box_open('En ce moment', 'g'); echo '<div style="text-align:center"><img src="/web-gallery/v2/images/habbo_online_anim.gif" alt="" style="height:18px;vertical-align:middle;margin-right:5px"><b style="color:#3f6b16;font-size:14px">' . online_count() . '</b> <span class="muted">en ligne</span></div>'; box_close();
+    box_open('En ce moment', 'g'); echo '<a href="?p=community#online" style="display:block;text-align:center;color:inherit;text-decoration:none" title="Voir les Habbos en ligne"><img src="/web-gallery/v2/images/habbo_online_anim.gif" alt="" style="height:18px;vertical-align:middle;margin-right:5px"><b style="color:#3f6b16;font-size:14px">' . presence_online_count() . '</b> <span class="muted">en ligne</span></a>'; box_close();
     box_open('Pas sûr d\'où aller ?', 'p');
     echo '<div style="padding:4px 0;border-bottom:1px dotted #eee"><b>La Réception</b><div class="muted">Les Habbo X t\'accueillent et te présentent l\'hôtel.</div></div>';
     echo '<div style="padding:4px 0;border-bottom:1px dotted #eee"><b>Le Habbo Lido</b><div class="muted">La piscine plein air, chauffée 24h/24.</div></div>';
@@ -790,7 +790,7 @@ if ($p === 'login') {
     box_close();
     echo '</div></div></div>';
     echo '<div class="sidecol">';
-    box_open('En ce moment', 'g'); echo '<div style="text-align:center"><img src="/web-gallery/v2/images/habbo_online_anim.gif" alt="" style="height:18px;vertical-align:middle;margin-right:5px"><b style="color:#3f6b16;font-size:14px">' . online_count() . '</b> <span class="muted">en ligne</span></div>'; box_close();
+    box_open('En ce moment', 'g'); echo '<a href="?p=community#online" style="display:block;text-align:center;color:inherit;text-decoration:none" title="Voir les Habbos en ligne"><img src="/web-gallery/v2/images/habbo_online_anim.gif" alt="" style="height:18px;vertical-align:middle;margin-right:5px"><b style="color:#3f6b16;font-size:14px">' . presence_online_count() . '</b> <span class="muted">en ligne</span></a>'; box_close();
     echo '</div></div>';
     render_foot(); exit;
 }
@@ -1131,6 +1131,21 @@ if ($p === 'community') {
     echo '<div class="layout"><div class="maincol">';
     box_open('La section Communauté', 'b');
     echo '<p class="muted">Ici tu retrouves tout ce qui fait vivre l\'hôtel : les <b>clans</b>, les <b>Habbo Homes</b>, le <b>staff</b>, et de quoi rechercher n\'importe quel Habbo. Implique-toi dans ta communauté !</p>';
+    box_close();
+    // Habbos en ligne — vrais joueurs connectés (table online_players, fenêtre 180 s, dédup user_id).
+    box_open('<span id="online">Habbos en ligne</span>', 'g');
+    $onl = presence_online_list();
+    if (!$onl) {
+        echo '<p class="muted">Aucun Habbo connecté pour l\'instant. Reviens vite — ou <a href="' . h(enter_hotel_url()) . '" target="_blank" rel="noopener">entre dans l\'Hôtel</a> !</p>';
+    } else {
+        echo '<p class="muted" style="margin-bottom:7px"><b style="color:#3f6b16">' . count($onl) . '</b> Habbo' . (count($onl) > 1 ? 's' : '') . ' actuellement en ligne :</p>';
+        echo '<div style="display:flex;flex-wrap:wrap">';
+        foreach ($onl as $r) {
+            $un = (string) $r['username'];
+            echo '<a href="?p=home/' . h(rawurlencode($un)) . '" title="' . h($un . ' — ' . presence_duration_label((int) $r['since'])) . '" style="width:60px;text-align:center;margin:0 6px 8px 0;font-size:9px;color:#30384a"><span style="display:block;width:48px;height:48px;margin:0 auto 2px;overflow:hidden">' . avatar_tag($un, ['head' => true]) . '</span>' . h(mb_strimwidth($un, 0, 9, '…')) . '</a>';
+        }
+        echo '</div>';
+    }
     box_close();
     box_open('Rechercher un Habbo', 'b');
     echo '<form method="get" action="?"><input type="hidden" name="p" value="community"><input type="text" name="q" value="' . h($q) . '" placeholder="Nom d\'un Habbo…" style="border:2px solid #7f7f7f;padding:4px 6px"> <button class="new-button" type="submit"><b>Chercher</b><i></i></button></form>';
