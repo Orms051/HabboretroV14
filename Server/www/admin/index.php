@@ -5260,12 +5260,7 @@ function page_dashboard(): void {
     echo '</div></div>';
 
     // Créer un joueur
-    echo '<div class="panel"><div class="ph"><h3>➕ Créer un joueur</h3></div><div class="bd">';
-    echo '<form method="get" action="" style="margin:0"><input type="hidden" name="p" value="users">';
-    echo '<div class="field"><label>Pseudo</label><input name="new_user" placeholder="ex. NouveauHabbo"></div>';
-    echo '<div class="field"><label>Rang</label><select name="new_rank"><option value="1">Membre (1)</option><option value="4">Guide (4)</option><option value="5">Modérateur (5)</option></select></div>';
-    echo '<div style="display:flex;gap:8px;margin-top:4px"><button class="btn btn--primary">Créer</button><a class="btn btn--ghost" href="?p=users">Voir les joueurs</a></div>';
-    echo '</form></div></div>';
+    echo user_create_form('➕ Créer un joueur');
 
     echo '</div>'; // fin colonne droite
 
@@ -5861,9 +5856,7 @@ function page_users(): void {
     $q = trim($_GET['q'] ?? ''); $pg = cur_page(); $off = ($pg - 1) * PER_PAGE;
     page_title('Joueurs', 'Gère les comptes, rangs, crédits et mots de passe');
     community_tabs('users');
-    echo '<div class="panel"><div class="ph"><h3>➕ Créer un compte</h3></div><form method="post" class="js row" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="user_create">
-        <label>Nom<input name="username" required></label><label>Mot de passe<input name="newpass" required></label><label>Anniversaire<input name="birthday" placeholder="JJ/MM/AAAA" value="01/01/1990"></label><label>Rang<select name="rank">' . rank_options(1) . '</select></label><button>Créer</button>
-        <span class="muted sm" style="align-self:center">Rangs 1→7 (5 = Super Hobba, 6 = Modérateur, 7 = Administrateur). Kepler n\'a pas de rang « HabboX ».</span></form></div>';
+    echo user_create_form('➕ Créer un compte');
 
     echo '<div class="panel"><div class="ph"><h3>👥 Comptes</h3><form method="get" class="srch"><input type="hidden" name="p" value="users"><input name="q" list="dl_pseudos" autocomplete="off" value="' . h($q) . '" placeholder="🔍 Nom du joueur..."><button class="mini">OK</button></form></div>';
     $bans = []; foreach (db()->query("SELECT banned_value FROM users_bans WHERE ban_type='USER_ID'") as $b) $bans[(int)$b['banned_value']] = true;
@@ -9048,6 +9041,8 @@ function page_title(string $t, string $sub = ''): void { echo '<div class="pageh
 function stat_box(string $icon, $val, string $label, string $col = 'blue', string $id = ''): void { echo '<div class="stat ' . $col . '"><div class="ic">' . $icon . '</div><div><div class="num"' . ($id !== '' ? ' id="' . h($id) . '"' : '') . '>' . h((string)$val) . '</div><div class="lbl">' . h($label) . '</div></div></div>'; }
 function rank_badge(int $r): string { $n = [1 => 'Joueur', 2 => 'Community M.', 3 => 'Habbo X', 4 => 'Hobba', 5 => 'Super Hobba', 6 => 'Modérateur', 7 => 'Admin']; $c = $r >= 7 ? '#ff5b5b' : ($r >= 6 ? '#ffb033' : ($r >= 3 ? '#3a7afe' : '#5a6b85')); return '<span class="rk" style="background:' . $c . '">' . h($n[$r] ?? (string)$r) . '</span>'; }
 function rank_options(int $c): string { $o = ''; foreach (RANKS as $n => $l) $o .= '<option value="' . $n . '"' . ($n === $c ? ' selected' : '') . '>' . h($l) . '</option>'; return $o; }
+function rank_options_capped(int $sel, int $max): string { $o = ''; foreach (RANKS as $n => $l) { if ($n > $max) continue; $o .= '<option value="' . $n . '"' . ($n === $sel ? ' selected' : '') . '>' . h($l) . '</option>'; } return $o; }
+function user_create_form(string $title): string { $max = my_rank(); return '<div class="panel"><div class="ph"><h3>' . h($title) . '</h3></div><form method="post" class="js row" data-reload>' . csrf_field() . '<input type="hidden" name="action" value="user_create"><label>Nom<input name="username" required></label><label>Mot de passe<input name="newpass" required></label><label>Anniversaire<input name="birthday" placeholder="JJ/MM/AAAA" value="01/01/1990"></label><label>Rang<select name="rank">' . rank_options_capped(1, $max) . '</select></label><button>Créer</button><span class="muted sm" style="align-self:center">Rangs 1&rarr;' . $max . ' selon tes droits (5 = Super Hobba, 6 = Mod&eacute;rateur, 7 = Administrateur).</span></form></div>'; }
 function available_casts(): array { $o = []; foreach (glob(DCR_DIR . '/hh_room_*.cct') ?: [] as $f) $o[] = basename($f, '.cct'); return $o; }
 function decor_variants(array $casts, string $base): array {
     if ($base === '') return []; $root = $base;
