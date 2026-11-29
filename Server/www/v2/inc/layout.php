@@ -463,7 +463,7 @@ a.new-button:hover b{background-position:-3px -25px;text-decoration:none}
 <div class="wrap">
   <div id="top">
     <table id="topbar"><tr>
-      <td id="topbar-count">Habbo rétro v14 · 2007</td>
+      <td id="topbar-count"><?php $oc = function_exists('presence_online_count') ? presence_online_count() : 0; ?><a href="?p=community#online" style="color:#cfd2da;text-decoration:none" title="Voir les Habbos en ligne"><b style="color:#fff"><?= (int) $oc ?></b> Habbo<?= $oc > 1 ? 's' : '' ?> en ligne</a></td>
       <td id="topbar-menu"><ul>
         <li id="myhabbo" class="selected" onmouseover="switchTab('myhabbo')" onmouseout="scheduleClose()"><div><a href="?p=me">Mon Habbo</a></div></li>
         <li id="mycredits" onmouseover="switchTab('mycredits')" onmouseout="scheduleClose()"><div><a href="?p=credits">Mes Crédits</a></div></li>

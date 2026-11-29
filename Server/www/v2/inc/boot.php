@@ -51,6 +51,7 @@ function h(?string $s): string { return htmlspecialchars((string)$s, ENT_QUOTES,
 $__cv = dirname(__DIR__, 2) . '/inc/conversations.php'; if (is_file($__cv)) require_once $__cv; // modèle conversation partagé (messagerie)
 $__sec = dirname(__DIR__, 2) . '/inc/security.php'; if (is_file($__sec)) require_once $__sec; // système de sécurité du site (lockdown / bans IP)
 $__et = dirname(__DIR__, 2) . '/inc/error_tracker.php'; if (is_file($__et)) require_once $__et; // traqueur d'erreurs JS (envoi vers /log_js.php)
+$__pr = dirname(__DIR__, 2) . '/inc/presence.php'; if (is_file($__pr)) require_once $__pr; // présence « joueurs en ligne » (table online_players, source unique)
 function redirect(string $to) { header('Location: ' . $to); exit; }
 function me(): ?array { return $_SESSION['site_user'] ?? null; }
 /** URL du bouton « Entre dans l'Hôtel ».

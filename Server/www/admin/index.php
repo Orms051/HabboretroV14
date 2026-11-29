@@ -105,6 +105,7 @@ function hexrgb(string $hex): string { $h = ltrim($hex, '#'); return hexdec(subs
 /* ---------- Helpers ---------- */
 function db(): PDO { static $pdo = null; if ($pdo === null) $pdo = new PDO('mysql:host=' . DB_HOST . ';port=' . DB_PORT . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_TIMEOUT => 2]); return $pdo; }
 $__cv = __DIR__ . '/../inc/conversations.php'; if (is_file($__cv)) require_once $__cv; // modèle conversation partagé (messagerie)
+$__pr = __DIR__ . '/../inc/presence.php'; if (is_file($__pr)) require_once $__pr; // présence « joueurs en ligne » (table online_players, source unique)
 function admin_db_down(): void {
     if (!headers_sent()) http_response_code(503);
     echo '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Habbo · Admin</title><style>body{font:14px/1.6 Segoe UI,Arial,sans-serif;background:#20262e;color:#e6ebf2;display:grid;place-items:center;height:100vh;margin:0}.box{background:#2b333d;border:1px solid #3a444f;border-radius:14px;padding:30px 34px;max-width:440px;text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.4)}h1{font-size:20px;margin:0 0 10px}p{color:#aeb8c4;margin:8px 0}b{color:#ffcf3f}a{color:#6fb1ff}</style></head><body><div class="box"><h1>🛠 La base de données est éteinte</h1><p>Le panneau d\'administration a besoin de la base pour fonctionner.</p><p>Lance le serveur (fichier <b>START</b> dans le dossier du jeu), attends « Base prête ! », puis <a href="?p=dashboard">recharge cette page</a>.</p></div></body></html>';
@@ -2253,6 +2254,7 @@ switch ($p) {
     case 'access': page_access(); break;
     case 'audit': page_audit(); break;
     case 'search': page_search(); break;
+    case 'online': page_online(); break;
     case 'textes': page_textes(); break;
     case 'mysql': page_mysql(); break;
     case 'server': page_server(); break;
@@ -2271,7 +2273,7 @@ function admin_nav(): array {
 function tab_default_rank(string $tab): int {
     $d = [
         // Communautaire : ouvert au Community Manager (2) et Habbo X (3) — pas de modération
-        'dashboard' => 2, 'news' => 2, 'events' => 2, 'sitemgr' => 2,
+        'dashboard' => 2, 'news' => 2, 'events' => 2, 'sitemgr' => 2, 'online' => 2,
         // Sensible : modération / gestion joueurs (rang par défaut MIN_RANK=5 et plus)
         'homemod' => 6, 'veille' => 6,
         // Technique / administration (rang 7)
@@ -5206,7 +5208,7 @@ function page_dashboard(): void {
 
     /* --- KPI (4 tuiles) --- */
     echo '<div class="kpis">';
-    echo '<a class="kpi green" href="?p=search" title="Voir les joueurs en ligne"><span class="ic">🟢</span><span class="tx"><b id="dashOnline">' . $onlineN . '</b><span>En ligne</span></span></a>';
+    echo '<a class="kpi green" href="?p=online" title="Voir les joueurs en ligne"><span class="ic">🟢</span><span class="tx"><b id="dashOnline">' . $onlineN . '</b><span>En ligne</span></span></a>';
     echo '<a class="kpi" href="?p=users" title="Voir tous les comptes"><span class="ic">👤</span><span class="tx"><b>' . number_format($users, 0, ',', ' ') . '</b><span>Comptes</span></span></a>';
     if (tab_allowed('alerts')) echo '<a class="kpi ' . ($cfh > 0 ? 'red' : '') . '" href="?p=alerts&sec=cfh" title="Traiter les appels à l\'aide"><span class="ic">🆘</span><span class="tx"><b id="dashCfhCount">' . $cfh . '</b><span>CFH ouverts</span></span></a>';
     echo '<a class="kpi gold" href="?p=catalogue2" title="Ouvrir le brouillon du catalogue"><span class="ic">✎</span><span class="tx"><b>' . $draft . '</b><span>Brouillon catalogue</span></span></a>';
@@ -9161,6 +9163,35 @@ function page_search(): void {
     echo '<div class="panel"><div class="ph"><h3>🏛️ Salles (' . count($rows) . ')</h3></div>';
     if (!$rows) echo '<div class="empty">Aucune salle.</div>'; else { echo '<table class="clean"><tr><th>Nom</th><th>Type</th></tr>';
         foreach ($rows as $r) echo '<tr><td><b>' . h($r['name']) . '</b></td><td class="sm muted">' . ((int)$r['owner_id'] === 0 ? 'Publique' : 'Privée') . '</td></tr>'; echo '</table>'; }
+    echo '</div>';
+}
+
+/* Habbos en ligne : vrais joueurs connectés (table online_players, fenêtre 180 s).
+   Même source/critère que le compteur du dashboard (presence_online_*). Lecture seule. */
+function page_online(): void {
+    $rows = presence_online_list();
+    $n = count($rows);
+    page_title('Habbos en ligne', 'Joueurs actuellement connectés · source : online_players (fraîcheur ≤ ' . PRESENCE_WINDOW . ' s)');
+    echo '<div class="panel"><div class="ph"><h3>🟢 En ligne maintenant (' . $n . ')</h3><span class="sp"></span><a class="mini ghost" href="?p=dashboard">← Tableau de bord</a></div>';
+    if (!$rows) {
+        echo '<div class="empty" style="padding:14px 2px">Aucun joueur connecté actuellement.</div>';
+    } else {
+        echo '<table class="clean"><tr><th></th><th>Joueur</th><th>Rang</th><th>Sexe</th><th>Connecté</th><th></th></tr>';
+        foreach ($rows as $r) {
+            $uname = (string) $r['username'];
+            $sx = $r['sex'] === 'M' ? '♂ Garçon' : ($r['sex'] === 'F' ? '♀ Fille' : '—');
+            $av = '/avatar.php?user=' . h(rawurlencode($uname)) . '&head=1&size=b&direction=2&v=2';
+            echo '<tr>'
+               . '<td style="width:40px"><img src="' . $av . '" alt="" width="32" height="55" loading="lazy" style="image-rendering:pixelated;vertical-align:bottom"></td>'
+               . '<td><b>' . h($uname) . '</b></td>'
+               . '<td>' . rank_badge((int) $r['rank']) . '</td>'
+               . '<td class="sm muted">' . $sx . '</td>'
+               . '<td class="sm muted">' . h(presence_duration_label((int) $r['since'])) . '</td>'
+               . '<td><a class="mini ghost" href="?p=user&id=' . (int) $r['id'] . '">Fiche →</a></td>'
+               . '</tr>';
+        }
+        echo '</table>';
+    }
     echo '</div>';
 }
 
