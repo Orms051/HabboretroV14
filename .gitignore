@@ -32,6 +32,7 @@
 /_backups/
 /_backups_HabboV14/
 /_backups_refonte/
+/Server/www/_backups/
 *.sql
 # Exception : migrations SQL versionnées (code de catalogue, sans données perso)
 !Server/www/_migrations/

@@ -2,6 +2,7 @@ package org.alexdev.kepler.game.player;
 
 import io.netty.util.AttributeKey;
 import org.alexdev.kepler.Kepler;
+import org.alexdev.kepler.dao.mysql.OnlinePlayerDao;
 import org.alexdev.kepler.dao.mysql.PlayerDao;
 import org.alexdev.kepler.dao.mysql.SettingsDao;
 import org.alexdev.kepler.game.GameScheduler;
@@ -77,6 +78,7 @@ public class Player extends Entity {
         }
 
         SettingsDao.updateSetting("players.online", String.valueOf(PlayerManager.getInstance().getPlayers().size()));
+        OnlinePlayerDao.add(this.details.getId()); // Présence réelle (table online_players)
 
         this.messenger = new Messenger(this.details);
         this.inventory = new Inventory(this);
@@ -307,6 +309,7 @@ public class Player extends Entity {
 
                 PlayerDao.saveLastOnline(this.getDetails());
                 SettingsDao.updateSetting("players.online", String.valueOf(PlayerManager.getInstance().getPlayers().size()));
+                OnlinePlayerDao.remove(this.details.getId()); // Présence réelle (table online_players)
 
                 if (this.messenger != null)
                     this.messenger.sendStatusUpdate();
