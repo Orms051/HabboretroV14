@@ -2,6 +2,7 @@ package org.alexdev.kepler;
 
 import io.netty.util.ResourceLeakDetector;
 import org.alexdev.kepler.dao.Storage;
+import org.alexdev.kepler.dao.mysql.OnlinePlayerDao;
 import org.alexdev.kepler.dao.mysql.SettingsDao;
 import org.alexdev.kepler.game.GameScheduler;
 import org.alexdev.kepler.game.bot.BotManager;
@@ -35,6 +36,8 @@ import org.alexdev.kepler.util.config.writer.GameConfigWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+
+import java.util.concurrent.TimeUnit;
 
 public class Kepler {
 
@@ -113,6 +116,13 @@ public class Kepler {
 
             // Update players online back to 0
             SettingsDao.updateSetting("players.online", "0");
+
+            // Présence réelle des joueurs (table online_players) : résout/valide instance.id,
+            // crée la table au besoin, purge les présences résiduelles de CETTE instance, puis
+            // planifie une réconciliation toutes les 60 s. No-op interne si instance.id invalide.
+            OnlinePlayerDao.init();
+            GameScheduler.getInstance().getService().scheduleAtFixedRate(
+                    OnlinePlayerDao::heartbeatTick, 60, 60, TimeUnit.SECONDS);
 
             setupMus();
             setupRcon();
