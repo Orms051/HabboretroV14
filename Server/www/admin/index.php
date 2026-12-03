@@ -31,6 +31,21 @@ const DECOR_LABELS = [
     'nokia' => '📱 Nokia', 'joepie' => '🍦 Joepie', 'axe' => '🧴 Axe', 'deli' => '🥪 Deli', 'samsung' => '📺 Samsung', 'hbowood' => '🎬 HBO Wood',
 ];
 
+// 🚌 Habillages Infobus (salles park_a/park_b). Liste blanche STRICTE :
+//   - seules ces 6 variantes sont acceptées (aucun nom de cast arbitraire) ;
+//   - le ccts est TOUJOURS « hh_room_park_<variante>,hh_room_park » ;
+//   - le cast maître hh_room_park (scripts/logique/portes/vote) reste en 2ᵉ position, non remplaçable.
+const INFOBUS_ROOMS  = [34, 35];        // 34 = Le Parc (park_a) · 35 = L'Infobus (park_b)
+const INFOBUS_MASTER = 'hh_room_park';  // cast maître — jamais substituable
+const INFOBUS_SKINS  = [
+    'general' => '🚌 Générique',
+    'fr'      => '🇫🇷 France (UNICEF)',
+    'uk'      => '🇬🇧 Royaume-Uni (FRANK)',
+    'ca'      => '🇨🇦 Canada (O.P.P.)',
+    'de'      => '🇩🇪 Allemagne (Powerchild)',
+    'fi'      => '🇫🇮 Finlande (HUBU / EOPH)',
+];
+
 const SETTING_DESC = [
     'afk.timer.seconds' => "Délai d'inactivité (secondes) avant le statut AFK.",
     'battleball.create.game.enabled' => "Autoriser la création de parties BattleBall.",
@@ -787,7 +802,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             case 'room_update':
                 db()->prepare('UPDATE rooms SET name=?, description=?, visitors_max=? WHERE id=?')->execute([trim($_POST['name'] ?? ''), trim($_POST['description'] ?? ''), (int)$_POST['visitors_max'], (int)$_POST['id']]); $msg = '✅ Salle mise à jour.'; break;
             case 'room_decor':
-                db()->prepare('UPDATE rooms SET ccts=? WHERE id=?')->execute([trim($_POST['ccts'] ?? ''), (int)$_POST['id']]); $msg = '🎨 Décor changé ! Redémarre l\'émulateur.'; break;
+                $rid  = (int)($_POST['id'] ?? 0);
+                $ccts = trim($_POST['ccts'] ?? '');
+                // 🚌 Protection Infobus : pour les salles 34/35, n'accepter QUE
+                // « hh_room_park_<variante>,hh_room_park » (variante parmi les 6 autorisées).
+                // → impossible de remplacer/supprimer le cast maître, même par POST forgé.
+                if (in_array($rid, INFOBUS_ROOMS, true) && infobus_skin_from_ccts($ccts) === null) {
+                    $ok = false; $msg = '🔒 Habillage Infobus refusé : le cast maître « hh_room_park » doit rester en 2ᵉ position et la variante doit faire partie des 6 autorisées.'; break;
+                }
+                db()->prepare('UPDATE rooms SET ccts=? WHERE id=?')->execute([$ccts, $rid]); $msg = '🎨 Décor changé ! Redémarre l\'émulateur.'; break;
             case 'room_toggle':
                 db()->prepare('UPDATE rooms SET is_hidden = 1 - is_hidden WHERE id=?')->execute([(int)$_POST['id']]); $msg = '✅ Salle basculée. Redémarre l\'émulateur.'; break;
             case 'furni_convert':
@@ -5306,6 +5329,34 @@ function page_rooms(): void {
     if (!$any) echo '<div class="empty">Aucune salle à décors multiples.</div>';
     echo '</div>';
 
+    // 🚌 Habillage de l'Infobus — réservé aux salles park_a/park_b (ID 34/35).
+    // Réutilise l'action room_decor ; génère hh_room_park_<variante>,hh_room_park (maître conservé).
+    $infobusRooms = [];
+    foreach ($rooms as $r) if (in_array((int)$r['id'], INFOBUS_ROOMS, true)) $infobusRooms[] = $r;
+    if ($infobusRooms) {
+        echo '<h3 class="sec">🚌 Habillage de l\'Infobus — clic = appliqué (sans recharger)</h3>';
+        echo '<div class="warn" style="margin-bottom:10px">ℹ️ Change uniquement la <b>carrosserie</b> du bus (pays / campagne). Le cast maître <code>hh_room_park</code> (scripts, portes, vote, embarquement) est <b>toujours conservé en 2ᵉ position</b>. Seuls les 6 habillages validés sont proposés. Redémarre l\'émulateur ensuite.</div>';
+        echo '<div class="decorwrap">';
+        foreach ($infobusRooms as $r) {
+            $curSkin = infobus_skin_from_ccts((string)$r['ccts']); // habillage actif (ou null si ccts hors format)
+            echo '<div class="panel"><div class="ph"><h3>🚌 ' . h($r['name']) . '</h3><span class="tag">#' . (int)$r['id'] . '</span><span class="muted sm" style="margin-left:auto"><code>' . h((string)$r['model']) . '</code></span></div><div class="seasons">';
+            foreach (INFOBUS_SKINS as $skin => $lbl) {
+                $has = in_array('hh_room_park_' . $skin, $casts, true); // le fichier .cct est-il présent ?
+                if (!$has) { echo '<button type="button" class="season" disabled title="Cast absent : hh_room_park_' . h($skin) . '.cct">' . h($lbl) . ' · absent</button>'; continue; }
+                $active = ($skin === $curSkin) ? ' active' : '';
+                echo '<form method="post" class="js" data-decor style="display:inline">' . csrf_field()
+                    . '<input type="hidden" name="action" value="room_decor">'
+                    . '<input type="hidden" name="id" value="' . (int)$r['id'] . '">'
+                    . '<input type="hidden" name="ccts" value="' . h(infobus_ccts($skin)) . '">'
+                    . '<button class="season' . $active . '"' . ($active ? ' disabled' : '') . '>' . h($lbl) . '</button></form>';
+            }
+            echo '</div>';
+            if ($curSkin === null) echo '<p class="muted sm" style="margin:8px 0 0">⚠️ ccts actuel hors format Infobus : <code>' . h((string)$r['ccts']) . '</code></p>';
+            echo '</div>';
+        }
+        echo '</div>';
+    }
+
     echo '<h3 class="sec">🏠 Toutes les salles publiques (' . count($rooms) . ')</h3>';
     echo '<div class="panel"><div class="ph"><h3>Liste</h3><input class="filt" style="margin-left:auto;min-width:220px" oninput="filt(this,\'roomtbl\')" placeholder="🔍 Filtrer une salle..."></div>';
     echo '<table class="clean" id="roomtbl"><tr><th>#</th><th>Nom</th><th>Modèle</th><th>Catégorie</th><th>État</th><th>Max</th><th style="text-align:right">Actions</th></tr>';
@@ -9053,6 +9104,13 @@ function decor_variants(array $casts, string $base): array {
     $ord = ['' => $out['']]; foreach (DECOR_LABELS as $s => $_) if ($s !== '' && isset($out[$s])) $ord[$s] = $out[$s]; foreach ($out as $s => $c) if (!isset($ord[$s])) $ord[$s] = $c; return $ord;
 }
 function decor_label(string $s): string { return DECOR_LABELS[$s] ?? ('⭐ ' . ucfirst($s)); }
+// 🚌 Compose le ccts d'un habillage Infobus : hh_room_park_<variante>,hh_room_park (maître en 2ᵉ).
+function infobus_ccts(string $skin): string { return 'hh_room_park_' . $skin . ',' . INFOBUS_MASTER; }
+// 🚌 Valide un ccts Infobus (format strict + variante dans la liste blanche). Renvoie la variante, sinon null.
+function infobus_skin_from_ccts(string $ccts): ?string {
+    $allowed = implode('|', array_map('preg_quote', array_keys(INFOBUS_SKINS)));
+    return preg_match('/^hh_room_park_(' . $allowed . '),' . preg_quote(INFOBUS_MASTER, '/') . '$/', trim($ccts), $m) ? $m[1] : null;
+}
 function fuse_label(string $f): string {
     static $m = [
         'default' => 'Accès de base', 'fuse_buy_credits' => 'Acheter des crédits', 'fuse_login' => 'Se connecter',

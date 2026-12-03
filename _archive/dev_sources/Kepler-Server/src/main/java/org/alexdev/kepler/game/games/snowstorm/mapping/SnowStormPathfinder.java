@@ -36,11 +36,11 @@ public class SnowStormPathfinder {
                 continue;
             }
 
-            if (gamePlayer.getSnowStormAttributes().getCurrentPosition().equals(tmp)) {
+            if (player.getSnowStormAttributes().getCurrentPosition().equals(tmp)) {
                 return false;
             }
 
-            if (gamePlayer.getSnowStormAttributes().getNextGoal() != null && gamePlayer.getSnowStormAttributes().getNextGoal().equals(tmp)) {
+            if (player.getSnowStormAttributes().getNextGoal() != null && player.getSnowStormAttributes().getNextGoal().equals(tmp)) {
                 return false;
             }
         }
